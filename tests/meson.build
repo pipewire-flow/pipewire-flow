@@ -25,6 +25,7 @@ unit_tests = [
   'test_stream_routing',
   'test_stream_role',
   'test_stream_dmabuf',
+  'test_dmabuf_shared_source',
   'test_video_enum',
   'test_error',
 ]
