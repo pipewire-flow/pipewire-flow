@@ -118,6 +118,8 @@ struct pwf_filter_port {
      * accessor to read; NULL outside a cycle or when no buffer arrived. */
     bool use_dmabuf;
     struct spa_buffer* current_dmabuf_buf;
+    bool dmabuf_unusable; /* The buffers in use are not DMABUF: the source is shared
+                             and an earlier consumer settled their memory. */
 
     /* Hold: when enabled, an input cycle with no new data re-presents the
      * port's most recent buffer. `held` is the retained dequeued PipeWire
@@ -167,6 +169,7 @@ struct pwf_filter {
     struct pwf_pw_core_conn conn;
     struct pw_filter* pw_filter;
     struct spa_hook filter_listener;
+    struct spa_source* dmabuf_timer; /* Reports ports that stay dmabuf_unusable. */
 
     /* This lock guards what input-port pushes stage. The cycle only try-locks
      * it, so the data thread never waits on an application thread. */
@@ -254,6 +257,18 @@ void pwf_filter_dmabuf_update_params(struct pwf_filter_port* port);
 /* Logs (WARNING) that a DMABUF port's source could not provide DMABUF, so
  * the port delivers no buffers. A no-op for a non-DMABUF port. */
 void pwf_filter_dmabuf_log_unavailable(struct pwf_filter_port* port);
+
+/* .add_buffer/.remove_buffer callbacks registered on the underlying
+ * pw_filter; track whether a DMABUF port was handed other memory. */
+void pwf_filter_dmabuf_on_add_buffer(void* data, void* port_data, struct pw_buffer* buffer);
+void pwf_filter_dmabuf_on_remove_buffer(void* data, void* port_data, struct pw_buffer* buffer);
+
+/* Lets ports whose buffers are still unusable be reported again after a
+ * restart. Must be called with the loop locked. */
+void pwf_filter_dmabuf_rearm_reports(struct pwf_filter* filter);
+
+/* Loop timer callback: reports each port with unusable buffers once. */
+void pwf_filter_dmabuf_on_report(void* data, uint64_t expirations);
 
 /* Numerator of the "num/48000" node.latency time ratio for a period hint
  * of `period_ns` nanoseconds (floored, min 1). Exposed for unit testing. */

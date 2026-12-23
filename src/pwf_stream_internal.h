@@ -70,6 +70,12 @@ struct pwf_stream {
     uint64_t dmabuf_unretrieved_last_log_ns;
     uint64_t dmabuf_unretrieved_suppressed;
 
+    /* DMABUF streams only. dmabuf_unusable is set while the buffers in use
+     * are not DMABUF, which a source shared with an earlier CPU consumer
+     * hands over without an error. dmabuf_timer reports it if it lasts. */
+    bool dmabuf_unusable;
+    struct spa_source* dmabuf_timer;
+
     pwf_stream_data_func_t data_cb;
     pwf_stream_playback_func_t playback_cb;
     pwf_stream_error_func_t error_cb;
@@ -144,6 +150,18 @@ void pwf_stream_dmabuf_update_params(struct pwf_stream* stream);
 /* Logs (WARNING) that a DMABUF stream's source could not provide DMABUF,
  * so the stream delivers no frames. A no-op for a non-DMABUF stream. */
 void pwf_stream_dmabuf_log_unavailable(struct pwf_stream* stream);
+
+/* .add_buffer/.remove_buffer callbacks registered on the underlying
+ * pw_stream; track whether a DMABUF stream was handed other memory. */
+void pwf_stream_dmabuf_on_add_buffer(void* data, struct pw_buffer* buffer);
+void pwf_stream_dmabuf_on_remove_buffer(void* data, struct pw_buffer* buffer);
+
+/* Schedules the report of unusable buffers on the loop thread; a no-op when
+ * the buffers are fine. Must be called with the loop locked or on its thread. */
+void pwf_stream_dmabuf_schedule_report(struct pwf_stream* stream);
+
+/* Loop timer callback: reports unusable buffers if the stream is running. */
+void pwf_stream_dmabuf_on_report(void* data, uint64_t expirations);
 
 /* One stream channel joined to one device port. */
 struct pwf_stream_link {

@@ -114,6 +114,8 @@ static void pwf_filter_on_drained(void* data)
 static const struct pw_filter_events pwf_filter_events = {
     PW_VERSION_FILTER_EVENTS,
     .param_changed = pwf_filter_on_param_changed,
+    .add_buffer = pwf_filter_dmabuf_on_add_buffer,
+    .remove_buffer = pwf_filter_dmabuf_on_remove_buffer,
     .process = pwf_filter_on_process,
     .drained = pwf_filter_on_drained,
 };
@@ -145,6 +147,13 @@ static void pwf_filter_teardown(struct pwf_filter* filter)
     } else if (filter->pw_filter) {
         pw_filter_destroy(filter->pw_filter);
         filter->pw_filter = NULL;
+    }
+
+    if (filter->dmabuf_timer) {
+        pw_thread_loop_lock(filter->conn.loop);
+        pw_loop_destroy_source(pw_thread_loop_get_loop(filter->conn.loop), filter->dmabuf_timer);
+        filter->dmabuf_timer = NULL;
+        pw_thread_loop_unlock(filter->conn.loop);
     }
 
     pwf_pw_core_teardown(&filter->conn);
@@ -199,7 +208,10 @@ struct pwf_filter* pwf_filter_create(const char* name, pwf_filter_process_func_t
         pw_properties_set(props, PW_KEY_NODE_NAME, filter->name);
     filter->pw_filter =
         pw_filter_new(filter->conn.core, filter->name ? filter->name : "pwf-filter", props);
-    if (!filter->pw_filter) {
+    if (filter->pw_filter)
+        filter->dmabuf_timer =
+            pw_loop_add_timer(pw_thread_loop_get_loop(filter->conn.loop), pwf_filter_dmabuf_on_report, filter);
+    if (!filter->pw_filter || !filter->dmabuf_timer) {
         pw_thread_loop_unlock(filter->conn.loop);
         pwf_log_error("filter '%s': failed to create pipewire filter", filter->name ? filter->name : "pwf-filter");
         pwf_filter_teardown(filter);
@@ -290,9 +302,10 @@ int pwf_filter_start(struct pwf_filter* handle)
     } else {
         pw_filter_set_active(filter->pw_filter, true);
     }
-    pw_thread_loop_unlock(filter->conn.loop);
-
+    /* Set under the lock, so a report from the loop thread sees it. */
     filter->state = PWF_FILTER_STATE_RUNNING;
+    pwf_filter_dmabuf_rearm_reports(filter);
+    pw_thread_loop_unlock(filter->conn.loop);
     return PWF_OK;
 }
 

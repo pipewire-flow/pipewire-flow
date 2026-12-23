@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <pipewire/pipewire.h>
 #include <spa/buffer/buffer.h>
 
 #include "pwf/pwf_stream.h"
@@ -14,6 +15,13 @@
  * Anything else is refused rather than ignored, so a later version can give
  * the flags, reserved words and new memory values a meaning. */
 bool pwf_buffer_opts_valid(const struct pwf_buffer_opts* opts);
+
+/* How long wrong buffers must stay in use before they are reported. A link
+ * can briefly hand over buffers that PipeWire replaces right away. */
+#define PWF_DMABUF_REPORT_DELAY_NSEC (500 * SPA_NSEC_PER_MSEC)
+
+/* (Re)starts the one-shot report `timer` of `loop`. */
+void pwf_dmabuf_arm_report(struct pw_thread_loop* loop, struct spa_source* timer);
 
 /* Whether `b`'s first plane is DMABUF-backed. This is the "buffer
  * present" test for a DMABUF port or stream, whose data pointer is
