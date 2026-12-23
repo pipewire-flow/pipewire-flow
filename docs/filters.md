@@ -125,6 +125,11 @@ int pwf_filter_set_period_hint(struct pwf_filter* filter, uint32_t max_period_ns
   port, never fabricating an fd. If the linked source cannot provide DMABUF,
   the port simply delivers no buffers and the condition is logged — there is
   no silent CPU-copy fallback. The `fd` is borrowed for the callback only.
+  Consumers of one source share its buffers, and the first one to link
+  settles their memory type and count. A port that joins a source already
+  feeding a CPU-mapped consumer gets no DMABUF frames, and the error callback
+  fires with `PWF_ERR_SOURCE_UNAVAILABLE`; link the DMABUF port first, or
+  release every other link to the source and link again.
 - **Hold + freshness** — `pwf_filter_port_set_hold(port, true)` (before
   start) makes an input port re-present its single most recent buffer (the
   same DMABUF fd) on cycles with no new data, so a slow camera stays in

@@ -345,6 +345,14 @@ there is no silent fallback to CPU-mapped delivery. This capability is
 video-capture-only; requesting it on an audio or playback stream is
 rejected the same way an ordinary video config is.
 
+Consumers of one source share its buffers, and the first one to link settles
+their memory type and count. A DMABUF stream that joins a source already
+feeding a CPU-mapped consumer therefore gets the same
+`PWF_ERR_SOURCE_UNAVAILABLE`, even though the source could provide DMABUF on
+its own. Link the DMABUF consumer first, or release every other link to the
+source and link again. Starting the stream again without doing so reports the
+error again.
+
 ## Error codes
 
 Every call that can fail returns a `enum pwf_error`, and the filter calls

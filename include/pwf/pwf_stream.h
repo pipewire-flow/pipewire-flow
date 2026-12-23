@@ -312,7 +312,9 @@ PWF_API int pwf_stream_set_video_config(struct pwf_stream* stream, const struct 
  * the condition is logged and pwf_stream_error_func_t (if set) is invoked
  * with PWF_ERR_SOURCE_UNAVAILABLE, the same path used when a
  * source is lost after connecting. The stream delivers no frames until
- * reconfigured without DMABUF.
+ * reconfigured without DMABUF. The same happens when the source is shared
+ * and an earlier consumer already settled its buffers on other memory; that
+ * lasts until every link to the source is released.
  *
  * A compressed config->pixel_format (MJPG or H264) combined with DMABUF is
  * rejected right away with PWF_ERR_INVALID_ARG instead: that combination
