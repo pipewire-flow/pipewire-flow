@@ -159,11 +159,15 @@ const struct spa_pod* pwf_spa_build_dmabuf_buffers(struct spa_pod_builder* b, un
 {
     /* Advertise DmaBuf only: a source that cannot provide it fails to
      * negotiate rather than falling back to a CPU copy. Only dataType and
-     * the pool count are constrained; block size/stride stay negotiable. */
+     * the pool count are constrained; block size/stride stay negotiable.
+     * A driving source such as a camera takes the consumer's default count,
+     * and every later consumer shares that pool, so the default matches the
+     * 4 a V4L2 source would pick itself while the minimum stays lower. */
     int min_buffers = 2 + (int)extra_buffers;
+    int default_buffers = 4 + (int)extra_buffers;
     return spa_pod_builder_add_object(b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_buffers,  SPA_POD_CHOICE_RANGE_Int(min_buffers, min_buffers, 32),
+        SPA_PARAM_BUFFERS_buffers,  SPA_POD_CHOICE_RANGE_Int(default_buffers, min_buffers, 32),
         SPA_PARAM_BUFFERS_dataType, SPA_POD_Int(1 << SPA_DATA_DmaBuf));
 }
 
