@@ -25,9 +25,15 @@ unit_tests = [
   'test_stream_routing',
   'test_stream_role',
   'test_stream_dmabuf',
-  'test_dmabuf_shared_source',
+  'test_shared_source_checks',
   'test_video_enum',
   'test_error',
+]
+
+# Tests linking consumers to the virtual source in pwf_test_source.c.
+shared_source_tests = [
+  'test_dmabuf_shared_source',
+  'test_shared_source_format',
 ]
 
 # Whitebox tests call internal functions the shared library hides, so every
@@ -41,6 +47,14 @@ pipewire_flow_internal_dep = declare_dependency(
 
 foreach name : unit_tests
   exe = executable(name, name + '.c',
+    objects: pipewire_flow_objects,
+    dependencies: [pipewire_flow_internal_dep],
+  )
+  test(name, exe)
+endforeach
+
+foreach name : shared_source_tests
+  exe = executable(name, [name + '.c', 'pwf_test_source.c'],
     objects: pipewire_flow_objects,
     dependencies: [pipewire_flow_internal_dep],
   )
