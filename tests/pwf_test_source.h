@@ -8,10 +8,8 @@
 
 #include <pipewire/pipewire.h>
 
-/* A virtual RGB Video/Source that allocates the way PipeWire's V4L2 source
- * does: DMABUF when the first consumer allows it, a memfd otherwise. The
- * "DMABUF" is a memfd under that label. Consumers link to it by name, so
- * several of them share its one pool of buffers, as with a real camera. */
+/* A virtual RGB camera that allocates like PipeWire's V4L2 source: DMABUF
+ * (a memfd under that label) when the first consumer allows it, else a memfd. */
 struct pwf_test_source {
     struct pw_thread_loop* loop;
     struct pw_stream* stream;
@@ -39,7 +37,6 @@ struct pwf_test_source_opts {
 /* Unique per process, so two test runs at once do not link to each other. */
 const char* pwf_test_source_name(void);
 
-/* Brings the source up and waits until consumers can find it. */
 void pwf_test_source_start(struct pwf_test_source* src, const struct pwf_test_source_opts* opts);
 
 void pwf_test_source_stop(struct pwf_test_source* src);
@@ -48,7 +45,6 @@ void pwf_test_source_stop(struct pwf_test_source* src);
  * the library's report delay, so a late extra shows up too. */
 void pwf_test_expect_count(atomic_int* value, int want);
 
-/* Waits up to 3 seconds for `value` to reach at least `min`. */
 void pwf_test_expect_at_least(atomic_int* value, int min);
 
 #endif /* PWF_TEST_SOURCE_H */

@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
-/* Consumers that join a source another consumer already configured. PipeWire
- * hands a late consumer the format and buffers the first one settled, even
- * when they are not what the late one asked for, so the library has to notice
- * and say so rather than deliver frames the application cannot read. */
+/* Consumers that join a source another consumer already configured. */
 
 #include <stdatomic.h>
 #include <unistd.h>
@@ -79,7 +76,7 @@ static void on_filter_error(struct pwf_filter* filter, struct pwf_filter_port* p
     note_error(user_data, error_code);
 }
 
-static struct pwf_stream* open_stream(struct consumer* c, int width, int height, bool dmabuf)
+static struct pwf_stream* open_stream(struct consumer* c, int width, int height, bool dmabuf, int link_result)
 {
     consumer_init(c, width, height);
     struct pwf_stream* s = pwf_stream_create(PWF_DATA_VIDEO, dmabuf ? on_dmabuf_data : on_cpu_data, c);
@@ -90,11 +87,11 @@ static struct pwf_stream* open_stream(struct consumer* c, int width, int height,
     const struct pwf_buffer_opts opts = { .memory = PWF_BUFFER_MEMORY_DMABUF };
     PWF_ASSERT_EQ(pwf_stream_set_video_config_ex(s, &cfg, dmabuf ? &opts : NULL), PWF_OK);
     PWF_ASSERT_EQ(pwf_stream_start(s), PWF_OK);
-    PWF_ASSERT_EQ(pwf_stream_link(s, pwf_test_source_name()), PWF_OK);
+    PWF_ASSERT_EQ(pwf_stream_link(s, pwf_test_source_name()), link_result);
     return s;
 }
 
-static struct pwf_filter* open_filter(struct consumer* c, int width, int height)
+static struct pwf_filter* open_filter(struct consumer* c, int width, int height, int link_result)
 {
     consumer_init(c, width, height);
     struct pwf_filter* f = pwf_filter_create("pwf-test-shared-format", on_filter, c);
@@ -104,7 +101,7 @@ static struct pwf_filter* open_filter(struct consumer* c, int width, int height)
     struct pwf_filter_port* port = pwf_filter_add_video_port(f, PWF_FILTER_PORT_INPUT, &cfg);
     PWF_ASSERT(port != NULL);
     PWF_ASSERT_EQ(pwf_filter_start(f), PWF_OK);
-    PWF_ASSERT_EQ(pwf_filter_port_link(port, pwf_test_source_name()), PWF_OK);
+    PWF_ASSERT_EQ(pwf_filter_port_link(port, pwf_test_source_name()), link_result);
     return f;
 }
 
@@ -115,10 +112,10 @@ static void test_matching_consumers_share(void)
     pwf_test_source_start(&src, &(struct pwf_test_source_opts){ .produce = true });
 
     struct consumer a, b, p;
-    struct pwf_stream* first = open_stream(&a, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false);
+    struct pwf_stream* first = open_stream(&a, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false, PWF_OK);
     pwf_test_expect_at_least(&a.frames, 3);
-    struct pwf_stream* late = open_stream(&b, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false);
-    struct pwf_filter* filter = open_filter(&p, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT);
+    struct pwf_stream* late = open_stream(&b, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false, PWF_OK);
+    struct pwf_filter* filter = open_filter(&p, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, PWF_OK);
     pwf_test_expect_at_least(&b.frames, 3);
     pwf_test_expect_at_least(&p.frames, 3);
 
@@ -133,77 +130,67 @@ static void test_matching_consumers_share(void)
     pwf_test_source_stop(&src);
 }
 
-/* A late consumer asking for another size gets no frames and is told why,
- * and gets its own size once it is the only consumer left. */
+/* A late consumer asking for another size is refused at link, with nothing
+ * left linked, and links once it is the only consumer left. */
 static void test_mismatched_consumer(void)
 {
     struct pwf_test_source src;
     pwf_test_source_start(&src, &(struct pwf_test_source_opts){ .produce = true });
 
     struct consumer a, b, p;
-    struct pwf_stream* first = open_stream(&a, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false);
+    struct pwf_stream* first = open_stream(&a, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false, PWF_OK);
     pwf_test_expect_at_least(&a.frames, 3);
 
-    struct pwf_stream* late = open_stream(&b, PWF_TEST_SOURCE_SMALL_WIDTH, PWF_TEST_SOURCE_SMALL_HEIGHT, false);
-    pwf_test_expect_count(&b.errors, 1);
-    PWF_ASSERT_EQ(atomic_load(&b.last_error), PWF_ERR_INVALID_FORMAT);
-    PWF_ASSERT_EQ(atomic_load(&b.frames), 0);
+    struct pwf_stream* late = open_stream(&b, PWF_TEST_SOURCE_SMALL_WIDTH, PWF_TEST_SOURCE_SMALL_HEIGHT, false,
+                                          PWF_ERR_INVALID_FORMAT);
+    PWF_ASSERT_EQ(pwf_stream_unlink(late), PWF_ERR_NOT_CONFIGURED);
+    PWF_ASSERT_EQ(pwf_stream_link(late, pwf_test_source_name()), PWF_ERR_INVALID_FORMAT);
+    struct pwf_filter* filter =
+        open_filter(&p, PWF_TEST_SOURCE_SMALL_WIDTH, PWF_TEST_SOURCE_SMALL_HEIGHT, PWF_ERR_INVALID_FORMAT);
 
-    /* The source still runs the other size, so a restart reports again. */
-    PWF_ASSERT_EQ(pwf_stream_start(late), PWF_OK);
-    pwf_test_expect_count(&b.errors, 2);
-    PWF_ASSERT_EQ(atomic_load(&b.frames), 0);
-
-    struct pwf_filter* filter = open_filter(&p, PWF_TEST_SOURCE_SMALL_WIDTH, PWF_TEST_SOURCE_SMALL_HEIGHT);
-    pwf_test_expect_count(&p.errors, 1);
-    PWF_ASSERT_EQ(atomic_load(&p.last_error), PWF_ERR_INVALID_FORMAT);
-    PWF_ASSERT_EQ(atomic_load(&p.frames), 0);
-
-    /* The first consumer is unaffected. */
     int before = atomic_load(&a.frames);
     pwf_test_expect_at_least(&a.frames, before + 3);
-    PWF_ASSERT_EQ(atomic_load(&a.errors), 0);
+    usleep(700 * 1000); /* longer than the report delay: no callback follows */
+    for (struct consumer* c = &a; c; c = (c == &a) ? &b : (c == &b) ? &p : NULL)
+        PWF_ASSERT_EQ(atomic_load(&c->errors), 0);
+    PWF_ASSERT_EQ(atomic_load(&b.frames), 0);
+    PWF_ASSERT_EQ(atomic_load(&p.frames), 0);
     PWF_ASSERT_EQ(atomic_load(&a.wrong_size), 0);
 
-    /* With every other link gone the source negotiates afresh. */
     pwf_filter_destroy(filter);
     pwf_stream_destroy(first);
-    PWF_ASSERT_EQ(pwf_stream_unlink(late), PWF_OK);
     usleep(200 * 1000);
-    PWF_ASSERT_EQ(pwf_stream_start(late), PWF_OK);
     PWF_ASSERT_EQ(pwf_stream_link(late, pwf_test_source_name()), PWF_OK);
     pwf_test_expect_at_least(&b.frames, 3);
     PWF_ASSERT_EQ(src.width, PWF_TEST_SOURCE_SMALL_WIDTH);
-    PWF_ASSERT_EQ(atomic_load(&b.errors), 2);
+    PWF_ASSERT_EQ(atomic_load(&b.errors), 0);
     PWF_ASSERT_EQ(atomic_load(&b.wrong_size), 0);
 
     pwf_stream_destroy(late);
     pwf_test_source_stop(&src);
 }
 
-/* A CPU consumer that joins a source a DMABUF consumer settled on memory
- * nothing can map gets no frames, and is told so instead of left waiting. */
+/* A CPU consumer linking to a source a DMABUF consumer settled on memory
+ * nothing can map is refused at link. */
 static void test_unmappable_late_consumer(void)
 {
     struct pwf_test_source src;
     pwf_test_source_start(&src, &(struct pwf_test_source_opts){ .produce = true, .unmappable_dmabuf = true });
 
     struct consumer a, b, p;
-    struct pwf_stream* first = open_stream(&a, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, true);
+    struct pwf_stream* first = open_stream(&a, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, true, PWF_OK);
     pwf_test_expect_at_least(&a.frames, 3);
     PWF_ASSERT_EQ(atomic_load(&src.n_dmabuf), 4);
 
-    struct pwf_stream* late = open_stream(&b, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false);
-    pwf_test_expect_count(&b.errors, 1);
-    PWF_ASSERT_EQ(atomic_load(&b.last_error), PWF_ERR_SOURCE_UNAVAILABLE);
+    struct pwf_stream* late =
+        open_stream(&b, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, false, PWF_ERR_SOURCE_UNAVAILABLE);
+    struct pwf_filter* filter =
+        open_filter(&p, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT, PWF_ERR_SOURCE_UNAVAILABLE);
+    usleep(700 * 1000);
+    for (struct consumer* c = &a; c; c = (c == &a) ? &b : (c == &b) ? &p : NULL)
+        PWF_ASSERT_EQ(atomic_load(&c->errors), 0);
     PWF_ASSERT_EQ(atomic_load(&b.frames), 0);
-
-    struct pwf_filter* filter = open_filter(&p, PWF_TEST_SOURCE_WIDTH, PWF_TEST_SOURCE_HEIGHT);
-    pwf_test_expect_count(&p.errors, 1);
-    PWF_ASSERT_EQ(atomic_load(&p.last_error), PWF_ERR_SOURCE_UNAVAILABLE);
     PWF_ASSERT_EQ(atomic_load(&p.frames), 0);
-
-    PWF_ASSERT_EQ(atomic_load(&a.errors), 0);
 
     pwf_filter_destroy(filter);
     pwf_stream_destroy(late);

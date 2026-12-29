@@ -64,7 +64,7 @@ static struct pwf_stream* open_stream(const struct pwf_buffer_opts* opts, atomic
     return s;
 }
 
-/* DMABUF consumers that join a source already on CPU memory are told so. */
+/* A DMABUF consumer linking to a source already on CPU memory is refused. */
 static void test_dmabuf_joins_late(void)
 {
     struct pwf_test_source src;
@@ -79,12 +79,9 @@ static void test_dmabuf_joins_late(void)
 
     struct pwf_stream* late = open_stream(&dmabuf_opts, &late_errors);
     PWF_ASSERT_EQ(pwf_stream_start(late), PWF_OK);
-    PWF_ASSERT_EQ(pwf_stream_link(late, pwf_test_source_name()), PWF_OK);
-    pwf_test_expect_count(&late_errors, 1);
-
-    /* The buffers are still the wrong ones, so a restart reports again. */
-    PWF_ASSERT_EQ(pwf_stream_start(late), PWF_OK);
-    pwf_test_expect_count(&late_errors, 2);
+    PWF_ASSERT_EQ(pwf_stream_link(late, pwf_test_source_name()), PWF_ERR_SOURCE_UNAVAILABLE);
+    PWF_ASSERT_EQ(pwf_stream_link(late, pwf_test_source_name()), PWF_ERR_SOURCE_UNAVAILABLE);
+    PWF_ASSERT_EQ(pwf_stream_unlink(late), PWF_ERR_NOT_CONFIGURED);
 
     struct pwf_filter* filter = pwf_filter_create("pwf-test-shared-filter", on_filter, &port_errors);
     PWF_ASSERT(filter != NULL);
@@ -92,21 +89,21 @@ static void test_dmabuf_joins_late(void)
     struct pwf_filter_port* port = pwf_filter_add_video_port_ex(filter, PWF_FILTER_PORT_INPUT, &cfg, &dmabuf_opts);
     PWF_ASSERT(port != NULL);
     PWF_ASSERT_EQ(pwf_filter_start(filter), PWF_OK);
-    PWF_ASSERT_EQ(pwf_filter_port_link(port, pwf_test_source_name()), PWF_OK);
-    pwf_test_expect_count(&port_errors, 1);
+    PWF_ASSERT_EQ(pwf_filter_port_link(port, pwf_test_source_name()), PWF_ERR_SOURCE_UNAVAILABLE);
 
-    PWF_ASSERT_EQ(atomic_load(&cpu_errors), 0); /* the first consumer is unaffected */
+    usleep(700 * 1000); /* longer than the report delay: no callback follows */
+    PWF_ASSERT_EQ(atomic_load(&late_errors), 0);
+    PWF_ASSERT_EQ(atomic_load(&port_errors), 0);
+    PWF_ASSERT_EQ(atomic_load(&cpu_errors), 0);
     PWF_ASSERT_EQ(atomic_load(&src.n_buffers), 4);
 
-    /* With every link gone the source allocates anew, for DMABUF this time. */
+    /* With every other link gone the source allocates anew, for DMABUF this time. */
     pwf_filter_destroy(filter);
     pwf_stream_destroy(cpu);
-    PWF_ASSERT_EQ(pwf_stream_unlink(late), PWF_OK);
     usleep(200 * 1000);
-    PWF_ASSERT_EQ(pwf_stream_start(late), PWF_OK);
     PWF_ASSERT_EQ(pwf_stream_link(late, pwf_test_source_name()), PWF_OK);
     pwf_test_expect_count(&src.n_dmabuf, 4);
-    PWF_ASSERT_EQ(atomic_load(&late_errors), 2);
+    PWF_ASSERT_EQ(atomic_load(&late_errors), 0);
 
     pwf_stream_destroy(late);
     pwf_test_source_stop(&src);
@@ -125,6 +122,15 @@ static void test_dmabuf_joins_first(void)
     PWF_ASSERT_EQ(pwf_stream_link(first, pwf_test_source_name()), PWF_OK);
     pwf_test_expect_count(&src.n_buffers, 4);
     PWF_ASSERT_EQ(atomic_load(&src.n_dmabuf), 4);
+    PWF_ASSERT_EQ(atomic_load(&errors), 0);
+
+    /* Unlinking clears the stream's format, which is the application's own
+     * doing and no failed DMABUF negotiation; relinking works as before. */
+    PWF_ASSERT_EQ(pwf_stream_unlink(first), PWF_OK);
+    usleep(700 * 1000);
+    PWF_ASSERT_EQ(atomic_load(&errors), 0);
+    PWF_ASSERT_EQ(pwf_stream_link(first, pwf_test_source_name()), PWF_OK);
+    usleep(700 * 1000);
     PWF_ASSERT_EQ(atomic_load(&errors), 0);
 
     pwf_stream_destroy(first);
