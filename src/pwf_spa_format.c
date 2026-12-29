@@ -31,6 +31,15 @@ enum spa_audio_format pwf_spa_lookup_audio_format(const char* name)
     return SPA_AUDIO_FORMAT_UNKNOWN;
 }
 
+const char* pwf_spa_audio_format_name(enum spa_audio_format format)
+{
+    for (size_t i = 0; i < SPA_N_ELEMENTS(pwf_audio_sample_formats); i++) {
+        if (pwf_audio_sample_formats[i].format == format)
+            return pwf_audio_sample_formats[i].name;
+    }
+    return "unknown";
+}
+
 const struct spa_pod* pwf_spa_build_audio_format(struct spa_pod_builder* b, const struct pwf_audio_config* config,
                                                   enum spa_audio_format fmt)
 {
@@ -78,6 +87,62 @@ const char* pwf_spa_pixel_format_name(enum spa_video_format format)
 {
     const char* name = pwf_spa_pixel_format_name_or_null(format);
     return name ? name : "unknown";
+}
+
+void pwf_spa_video_desc_from_config(struct pwf_spa_video_desc* desc, const struct pwf_video_config* config,
+                                    enum spa_video_format fmt)
+{
+    desc->subtype = pwf_spa_pixel_format_is_mjpg(config->pixel_format)   ? SPA_MEDIA_SUBTYPE_mjpg
+                    : pwf_spa_pixel_format_is_h264(config->pixel_format) ? SPA_MEDIA_SUBTYPE_h264
+                                                                         : SPA_MEDIA_SUBTYPE_raw;
+    desc->format = fmt;
+    desc->width = (uint32_t)config->width;
+    desc->height = (uint32_t)config->height;
+}
+
+bool pwf_spa_video_desc_parse(const struct spa_pod* param, struct pwf_spa_video_desc* desc)
+{
+    uint32_t media_type, media_subtype;
+    if (!param || spa_format_parse(param, &media_type, &media_subtype) < 0 || media_type != SPA_MEDIA_TYPE_video)
+        return false;
+
+    struct spa_rectangle size = SPA_RECTANGLE(0, 0);
+    enum spa_video_format format = SPA_VIDEO_FORMAT_ENCODED;
+    if (media_subtype == SPA_MEDIA_SUBTYPE_raw) {
+        struct spa_video_info_raw info;
+        if (spa_format_video_raw_parse(param, &info) < 0)
+            return false;
+        format = info.format;
+        size = info.size;
+    } else if (media_subtype == SPA_MEDIA_SUBTYPE_mjpg || media_subtype == SPA_MEDIA_SUBTYPE_h264) {
+        if (spa_pod_parse_object(param, SPA_TYPE_OBJECT_Format, NULL, SPA_FORMAT_VIDEO_size,
+                                 SPA_POD_Rectangle(&size)) < 0)
+            return false;
+    } else {
+        return false;
+    }
+
+    desc->subtype = media_subtype;
+    desc->format = format;
+    desc->width = size.width;
+    desc->height = size.height;
+    return true;
+}
+
+bool pwf_spa_video_desc_equal(const struct pwf_spa_video_desc* a, const struct pwf_spa_video_desc* b)
+{
+    return a->subtype == b->subtype && a->format == b->format && a->width == b->width && a->height == b->height;
+}
+
+const char* pwf_spa_video_desc_format_name(const struct pwf_spa_video_desc* desc)
+{
+    if (desc->subtype == SPA_MEDIA_SUBTYPE_mjpg)
+        return "MJPG";
+    if (desc->subtype == SPA_MEDIA_SUBTYPE_h264)
+        return "H264";
+    if (desc->subtype != SPA_MEDIA_SUBTYPE_raw || desc->format == SPA_VIDEO_FORMAT_ENCODED)
+        return "unknown";
+    return pwf_spa_pixel_format_name(desc->format);
 }
 
 const struct spa_pod* pwf_spa_build_video_format(struct spa_pod_builder* b, const struct pwf_video_config* config,
@@ -159,11 +224,15 @@ const struct spa_pod* pwf_spa_build_dmabuf_buffers(struct spa_pod_builder* b, un
 {
     /* Advertise DmaBuf only: a source that cannot provide it fails to
      * negotiate rather than falling back to a CPU copy. Only dataType and
-     * the pool count are constrained; block size/stride stay negotiable. */
+     * the pool count are constrained; block size/stride stay negotiable.
+     * A driving source such as a camera takes the consumer's default count,
+     * and every later consumer shares that pool, so the default matches the
+     * 4 a V4L2 source would pick itself while the minimum stays lower. */
     int min_buffers = 2 + (int)extra_buffers;
+    int default_buffers = 4 + (int)extra_buffers;
     return spa_pod_builder_add_object(b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_buffers,  SPA_POD_CHOICE_RANGE_Int(min_buffers, min_buffers, 32),
+        SPA_PARAM_BUFFERS_buffers,  SPA_POD_CHOICE_RANGE_Int(default_buffers, min_buffers, 32),
         SPA_PARAM_BUFFERS_dataType, SPA_POD_Int(1 << SPA_DATA_DmaBuf));
 }
 

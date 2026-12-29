@@ -12,6 +12,10 @@
  * or SPA_AUDIO_FORMAT_UNKNOWN if unrecognized. */
 enum spa_audio_format pwf_spa_lookup_audio_format(const char* name);
 
+/* Names a sample format for a log message, the reverse of
+ * pwf_spa_lookup_audio_format(); "unknown" if unrecognized. */
+const char* pwf_spa_audio_format_name(enum spa_audio_format format);
+
 /* Builds the raw-audio SPA_TYPE_OBJECT_Format POD for `config`/`fmt`
  * using `b`. Shared by pwf_stream's and pwf_filter's audio format
  * setters so the SPA POD-building code exists only once. Does not
@@ -30,6 +34,30 @@ const char* pwf_spa_pixel_format_name(enum spa_video_format format);
 /* Like pwf_spa_pixel_format_name(), but NULL rather than "unknown", so a
  * caller enumerating a device can skip what it could not ask for anyway. */
 const char* pwf_spa_pixel_format_name_or_null(enum spa_video_format format);
+
+/* What a negotiated video format must match. The frame rate is left out:
+ * fps == 0 lets the source choose, and real rates are not whole numbers. */
+struct pwf_spa_video_desc {
+    uint32_t subtype;             /* SPA_MEDIA_SUBTYPE_raw, _mjpg or _h264 */
+    enum spa_video_format format; /* the raw pixel layout; SPA_VIDEO_FORMAT_ENCODED otherwise */
+    uint32_t width;
+    uint32_t height;
+};
+
+/* Fills `desc` with what `config` asks for, `fmt` being its resolved raw
+ * layout (SPA_VIDEO_FORMAT_ENCODED for MJPG/H264). Does not validate. */
+void pwf_spa_video_desc_from_config(struct pwf_spa_video_desc* desc, const struct pwf_video_config* config,
+                                    enum spa_video_format fmt);
+
+/* Reads a negotiated video Format param into `desc`. Returns false when
+ * `param` is not a video format this library could have asked for. */
+bool pwf_spa_video_desc_parse(const struct spa_pod* param, struct pwf_spa_video_desc* desc);
+
+bool pwf_spa_video_desc_equal(const struct pwf_spa_video_desc* a, const struct pwf_spa_video_desc* b);
+
+/* Names `desc`'s format for a log message, as struct pwf_video_config takes
+ * it ("RGB", "MJPG", "H264", ...); "unknown" if this library has no name. */
+const char* pwf_spa_video_desc_format_name(const struct pwf_spa_video_desc* desc);
 
 /* Builds the raw-video SPA_TYPE_OBJECT_Format POD for `config`/`fmt`
  * using `b`. Shared by pwf_stream's and pwf_filter's video format

@@ -65,8 +65,11 @@ static void on_error(struct pwf_filter* filter, struct pwf_filter_port* port, en
     (void)filter;
     (void)port;
     (void)user_data;
-    if (error_code == PWF_ERR_SOURCE_UNAVAILABLE)
-        printf("a linked source went away; its port is now unlinked\n");
+    if (error_code == PWF_ERR_INVALID_FORMAT)
+        printf("a linked source is shared and already runs another format; its port delivers nothing\n");
+    else if (error_code == PWF_ERR_SOURCE_UNAVAILABLE)
+        printf("a linked source went away (its port is now unlinked), or cannot provide memory its port "
+               "can use\n");
 }
 
 int main(int argc, char** argv)

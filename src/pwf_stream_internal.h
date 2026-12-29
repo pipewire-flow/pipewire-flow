@@ -3,6 +3,7 @@
 #ifndef PWF_STREAM_INTERNAL_H
 #define PWF_STREAM_INTERNAL_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #include <pipewire/pipewire.h>
@@ -11,6 +12,7 @@
 
 #include "pwf/pwf_stream.h"
 #include "pwf_pw_core_internal.h"
+#include "pwf_spa_format_internal.h"
 
 enum pwf_stream_state {
     PWF_STREAM_STATE_CREATED,
@@ -32,12 +34,6 @@ struct pwf_audio_format_state {
     enum spa_audio_format format;
 };
 
-struct pwf_video_format_state {
-    int width;
-    int height;
-    enum spa_video_format format;
-};
-
 /* One audio/video capture session, or one audio playback session. */
 struct pwf_stream {
     enum pwf_data_type type;
@@ -46,7 +42,7 @@ struct pwf_stream {
     bool format_set;
     union {
         struct pwf_audio_format_state audio;
-        struct pwf_video_format_state video;
+        struct pwf_spa_video_desc video; /* what the application asked for */
     } format;
 
     /* Playback only: frame stride, and the rate-limit state for the
@@ -69,6 +65,18 @@ struct pwf_stream {
     bool dmabuf_retrieved;
     uint64_t dmabuf_unretrieved_last_log_ns;
     uint64_t dmabuf_unretrieved_suppressed;
+
+    /* Video capture: what a shared source imposed that the stream cannot use.
+     * The data thread reads format_mismatch to withhold frames. */
+    atomic_bool format_mismatch;
+    struct pwf_spa_video_desc negotiated;
+    bool buffers_unusable;
+    struct spa_source* report_timer;
+
+    /* Loop-locked. While linking, pwf_stream_link() returns a mismatch itself;
+     * format_clear_expected marks a format cleared by the application's unlink. */
+    bool linking;
+    bool format_clear_expected;
 
     pwf_stream_data_func_t data_cb;
     pwf_stream_playback_func_t playback_cb;
@@ -144,6 +152,30 @@ void pwf_stream_dmabuf_update_params(struct pwf_stream* stream);
 /* Logs (WARNING) that a DMABUF stream's source could not provide DMABUF,
  * so the stream delivers no frames. A no-op for a non-DMABUF stream. */
 void pwf_stream_dmabuf_log_unavailable(struct pwf_stream* stream);
+
+/* Sets format_mismatch from a video capture stream's negotiated format. */
+void pwf_stream_check_format(struct pwf_stream* stream, const struct spa_pod* param);
+
+/* .add_buffer/.remove_buffer: track buffers a video stream cannot deliver. */
+void pwf_stream_on_add_buffer(void* data, struct pw_buffer* buffer);
+void pwf_stream_on_remove_buffer(void* data, struct pw_buffer* buffer);
+
+/* Arms the report timer when the stream is unusable. Loop must be locked. */
+void pwf_stream_schedule_report(struct pwf_stream* stream);
+
+/* Loop timer callback: reports a mismatched format or unusable buffers if
+ * the stream is running and no link call is waiting, and stops it. */
+void pwf_stream_on_report(void* data, uint64_t expirations);
+
+/* What the stream's current format and buffers leave it unable to deliver:
+ * PWF_ERR_INVALID_FORMAT, PWF_ERR_SOURCE_UNAVAILABLE, or PWF_OK. */
+enum pwf_error pwf_stream_unusable_code(const struct pwf_stream* stream);
+
+void pwf_stream_log_unusable(const struct pwf_stream* stream, const char* outcome);
+
+/* Waits up to the report delay for the stream to become usable, as PipeWire can
+ * briefly hand over buffers it replaces at once. Loop must be locked. */
+int pwf_stream_await_usable(struct pwf_stream* stream);
 
 /* One stream channel joined to one device port. */
 struct pwf_stream_link {

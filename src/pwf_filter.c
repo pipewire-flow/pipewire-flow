@@ -15,41 +15,6 @@
  * before giving up and stopping anyway. */
 #define PWF_FILTER_DRAIN_TIMEOUT_NSEC (5 * SPA_NSEC_PER_SEC)
 
-/* Reports a port that negotiated a format other than the one it asked for,
- * which happens when another consumer already configured the source. The
- * frame rate is not compared: fps == 0 asks the source to choose one. */
-static void pwf_filter_check_negotiated_video(struct pwf_filter* filter, struct pwf_filter_port* port,
-                                               const struct spa_pod* param)
-{
-    uint32_t media_type, media_subtype;
-    if (port->media_type != PWF_DATA_VIDEO)
-        return;
-    if (spa_format_parse(param, &media_type, &media_subtype) < 0 || media_type != SPA_MEDIA_TYPE_video)
-        return;
-
-    enum spa_video_format got = SPA_VIDEO_FORMAT_ENCODED;
-    struct spa_rectangle size = SPA_RECTANGLE(0, 0);
-    if (media_subtype == SPA_MEDIA_SUBTYPE_raw) {
-        struct spa_video_info_raw info;
-        if (spa_format_video_raw_parse(param, &info) < 0)
-            return;
-        got = info.format;
-        size = info.size;
-    } else if (spa_pod_parse_object(param, SPA_TYPE_OBJECT_Format, NULL, SPA_FORMAT_VIDEO_size,
-                                     SPA_POD_Rectangle(&size)) < 0) {
-        return;
-    }
-
-    const struct pwf_filter_video_port_state* want = &port->config.video;
-    if (got == want->format && (int)size.width == want->width && (int)size.height == want->height)
-        return;
-
-    pwf_log_warning("filter '%s': port negotiated %s %ux%u, not the %s %dx%d it requested; the source "
-                    "is shared and was already configured",
-                    filter->name ? filter->name : "pwf-filter", pwf_spa_pixel_format_name(got), size.width,
-                    size.height, pwf_spa_pixel_format_name(want->format), want->width, want->height);
-}
-
 void pwf_filter_on_param_changed(void* data, void* port_data, uint32_t id, const struct spa_pod* param)
 {
     struct pwf_filter* filter = data;
@@ -63,13 +28,15 @@ void pwf_filter_on_param_changed(void* data, void* port_data, uint32_t id, const
          * param now (deferred from add time, which crashes 1.0.5); a
          * no-op for every other port. */
         port->loss_reported = false;
-        pwf_filter_check_negotiated_video(filter, port, param);
+        port->unusable_reported = false;
+        pwf_filter_check_format(filter, port, param);
         pwf_filter_dmabuf_update_params(port);
         return;
     }
 
     /* param == NULL: the port's negotiated format was cleared — its source
      * is gone, or a DMABUF port's source could not provide DMABUF. */
+    atomic_store(&port->format_mismatch, false);
     /* An output port's format also clears when its consumer leaves, which loses no source. */
     if (port->direction != PWF_FILTER_PORT_INPUT || !pwf_filter_claim_source_loss(filter, port))
         return;
@@ -114,6 +81,8 @@ static void pwf_filter_on_drained(void* data)
 static const struct pw_filter_events pwf_filter_events = {
     PW_VERSION_FILTER_EVENTS,
     .param_changed = pwf_filter_on_param_changed,
+    .add_buffer = pwf_filter_on_add_buffer,
+    .remove_buffer = pwf_filter_on_remove_buffer,
     .process = pwf_filter_on_process,
     .drained = pwf_filter_on_drained,
 };
@@ -145,6 +114,13 @@ static void pwf_filter_teardown(struct pwf_filter* filter)
     } else if (filter->pw_filter) {
         pw_filter_destroy(filter->pw_filter);
         filter->pw_filter = NULL;
+    }
+
+    if (filter->report_timer) {
+        pw_thread_loop_lock(filter->conn.loop);
+        pw_loop_destroy_source(pw_thread_loop_get_loop(filter->conn.loop), filter->report_timer);
+        filter->report_timer = NULL;
+        pw_thread_loop_unlock(filter->conn.loop);
     }
 
     pwf_pw_core_teardown(&filter->conn);
@@ -199,7 +175,10 @@ struct pwf_filter* pwf_filter_create(const char* name, pwf_filter_process_func_t
         pw_properties_set(props, PW_KEY_NODE_NAME, filter->name);
     filter->pw_filter =
         pw_filter_new(filter->conn.core, filter->name ? filter->name : "pwf-filter", props);
-    if (!filter->pw_filter) {
+    if (filter->pw_filter)
+        filter->report_timer =
+            pw_loop_add_timer(pw_thread_loop_get_loop(filter->conn.loop), pwf_filter_on_report, filter);
+    if (!filter->pw_filter || !filter->report_timer) {
         pw_thread_loop_unlock(filter->conn.loop);
         pwf_log_error("filter '%s': failed to create pipewire filter", filter->name ? filter->name : "pwf-filter");
         pwf_filter_teardown(filter);
@@ -290,9 +269,10 @@ int pwf_filter_start(struct pwf_filter* handle)
     } else {
         pw_filter_set_active(filter->pw_filter, true);
     }
-    pw_thread_loop_unlock(filter->conn.loop);
-
+    /* Set under the lock, so a report from the loop thread sees it. */
     filter->state = PWF_FILTER_STATE_RUNNING;
+    pwf_filter_rearm_reports(filter);
+    pw_thread_loop_unlock(filter->conn.loop);
     return PWF_OK;
 }
 

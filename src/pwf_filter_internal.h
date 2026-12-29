@@ -4,6 +4,7 @@
 #define PWF_FILTER_INTERNAL_H
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #include <pipewire/filter.h>
@@ -12,6 +13,7 @@
 
 #include "pwf/pwf_filter.h"
 #include "pwf_pw_core_internal.h"
+#include "pwf_spa_format_internal.h"
 
 enum pwf_filter_state {
     PWF_FILTER_STATE_CREATED,
@@ -27,12 +29,6 @@ struct pwf_filter_audio_port_state {
     int sample_rate;
     int channels;
     enum spa_audio_format format;
-};
-
-struct pwf_filter_video_port_state {
-    int width;
-    int height;
-    enum spa_video_format format;
 };
 
 /* One event staged via pwf_filter_port_push_event(), owning a copy of
@@ -59,7 +55,7 @@ struct pwf_filter_port {
     enum pwf_data_type media_type;
     union {
         struct pwf_filter_audio_port_state audio;
-        struct pwf_filter_video_port_state video;
+        struct pwf_spa_video_desc video; /* what the application asked for */
     } config;
 
     /* Staged application-pushed buffer (input ports only), consumed and
@@ -119,6 +115,16 @@ struct pwf_filter_port {
     bool use_dmabuf;
     struct spa_buffer* current_dmabuf_buf;
 
+    /* Input ports: what a shared source imposed that the port cannot use.
+     * The data thread reads format_mismatch to withhold buffers. */
+    atomic_bool format_mismatch;
+    union {
+        struct pwf_filter_audio_port_state audio;
+        struct pwf_spa_video_desc video;
+    } negotiated;
+    bool buffers_unusable;
+    bool unusable_reported; /* apart from loss_reported, so a later loss is still reported */
+
     /* Hold: when enabled, an input cycle with no new data re-presents the
      * port's most recent buffer. `held` is the retained dequeued PipeWire
      * buffer (NULL when the last buffer came from push), returned to the
@@ -167,6 +173,7 @@ struct pwf_filter {
     struct pwf_pw_core_conn conn;
     struct pw_filter* pw_filter;
     struct spa_hook filter_listener;
+    struct spa_source* report_timer; /* Reports ports left with a mismatched format or unusable buffers. */
 
     /* This lock guards what input-port pushes stage. The cycle only try-locks
      * it, so the data thread never waits on an application thread. */
@@ -254,6 +261,32 @@ void pwf_filter_dmabuf_update_params(struct pwf_filter_port* port);
 /* Logs (WARNING) that a DMABUF port's source could not provide DMABUF, so
  * the port delivers no buffers. A no-op for a non-DMABUF port. */
 void pwf_filter_dmabuf_log_unavailable(struct pwf_filter_port* port);
+
+/* Sets format_mismatch from a video or audio input port's negotiated format. */
+void pwf_filter_check_format(struct pwf_filter* filter, struct pwf_filter_port* port, const struct spa_pod* param);
+
+/* .add_buffer/.remove_buffer callbacks registered on the underlying
+ * pw_filter. They track whether a video input port was handed buffers it
+ * cannot deliver, and drop a held buffer that PipeWire takes away. */
+void pwf_filter_on_add_buffer(void* data, void* port_data, struct pw_buffer* buffer);
+void pwf_filter_on_remove_buffer(void* data, void* port_data, struct pw_buffer* buffer);
+
+/* Lets ports still left with a mismatched format or unusable buffers be
+ * reported again after a restart. Must be called with the loop locked. */
+void pwf_filter_rearm_reports(struct pwf_filter* filter);
+
+/* Loop timer callback: reports each port left with a mismatched format or
+ * unusable buffers, once per negotiation. */
+void pwf_filter_on_report(void* data, uint64_t expirations);
+
+/* PWF_ERR_INVALID_FORMAT, PWF_ERR_SOURCE_UNAVAILABLE, or PWF_OK. */
+enum pwf_error pwf_filter_port_unusable_code(const struct pwf_filter_port* port);
+
+void pwf_filter_port_log_unusable(const struct pwf_filter_port* port, const char* outcome);
+
+/* Waits up to the report delay for the port to become usable, as PipeWire can
+ * briefly hand over buffers it replaces at once. Loop must be locked. */
+int pwf_filter_port_await_usable(struct pwf_filter_port* port);
 
 /* Numerator of the "num/48000" node.latency time ratio for a period hint
  * of `period_ns` nanoseconds (floored, min 1). Exposed for unit testing. */

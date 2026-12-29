@@ -345,6 +345,46 @@ there is no silent fallback to CPU-mapped delivery. This capability is
 video-capture-only; requesting it on an audio or playback stream is
 rejected the same way an ordinary video config is.
 
+A DMABUF stream linking to a source another consumer already uses can be
+refused with that error even when the source could provide DMABUF on its own;
+see [Sharing a source](#sharing-a-source).
+
+## Sharing a source
+
+PipeWire opens a camera once, however many consumers link to it. The source
+negotiates one format and allocates one set of buffers, and every consumer
+receives those same buffers, so nothing is copied. The first consumer to link
+settles the format, the memory type and the buffer count, and PipeWire hands
+them to every later consumer without asking it and without an error.
+
+A later video consumer is checked against what it asked for. When it cannot
+use what the source already runs, `pwf_stream_link()` returns an error and
+leaves no link behind, so the stream can be reconfigured and linked again:
+
+| What the source already runs | Late consumer | Error |
+| --- | --- | --- |
+| Another pixel format or frame size (the frame rate is not compared) | Any video consumer | `PWF_ERR_INVALID_FORMAT` |
+| CPU-mapped buffers | DMABUF stream | `PWF_ERR_SOURCE_UNAVAILABLE` |
+| DMABUF buffers that cannot be mapped | CPU stream | `PWF_ERR_SOURCE_UNAVAILABLE` |
+
+A stream the session manager wires (autoconnect) has no link call to return
+the error, so it delivers no frames and the error callback fires once with
+the same code instead.
+
+A V4L2 camera's DMABUF buffers can be mapped, so a CPU stream can join a
+camera that a DMABUF consumer opened first; the reverse order fails.
+
+Without the check, a late consumer that asked for 320x240 on a camera already
+running 640x480 would receive 640x480 frames as if they were 320x240.
+
+To avoid it, give every consumer of one source the same format, and link a
+DMABUF consumer before any CPU one. Once every other link to the source is
+gone, the source negotiates afresh and a link with any format it offers
+succeeds. Filter ports follow the same rules, audio input ports included,
+since a filter port has no converter; see [Filters](filters.md). An audio
+stream needs no such check: PipeWire converts its audio to the requested
+format.
+
 ## Error codes
 
 Every call that can fail returns a `enum pwf_error`, and the filter calls
@@ -356,9 +396,9 @@ log output.
 | --- | --- | --- |
 | `PWF_ERR_INVALID_ARG` | A NULL or out-of-range argument, or a call this kind of stream or port never accepts | Fix the call |
 | `PWF_ERR_CONNECT_FAILED` | PipeWire could not be reached, or would not create the stream, link or query | Check that the daemon is running |
-| `PWF_ERR_INVALID_FORMAT` | A format the library cannot name, a link whose formats do not negotiate, or a target with too few channels | Pick a format or target that fits |
+| `PWF_ERR_INVALID_FORMAT` | A format the library cannot name, a link whose formats do not negotiate, or a target with too few channels; through the error callback, a shared source that already runs another format | Pick a format or target that fits |
 | `PWF_ERR_NOT_CONFIGURED` | A required earlier step is missing: a format before start, start before link, a link before unlink, a target before asking for its formats | Make that call first |
-| `PWF_ERR_SOURCE_UNAVAILABLE` | Reported to the error callback when the source goes away or cannot provide the requested memory | Re-route or reconfigure |
+| `PWF_ERR_SOURCE_UNAVAILABLE` | Reported to the error callback when the source goes away, or cannot provide memory the stream can use | Re-route or reconfigure |
 | `PWF_ERR_IN_CALLBACK` | The call was made inside one of the object's own callbacks | Make it after the callback returns |
 | `PWF_ERR_NOT_FOUND` | No node in the graph matches the target | List the targets again |
 | `PWF_ERR_TIMEOUT` | PipeWire did not answer, or a link did not negotiate, in time | Retry the call |

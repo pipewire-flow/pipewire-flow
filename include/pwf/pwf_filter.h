@@ -67,9 +67,18 @@ typedef void (*pwf_filter_process_func_t)(struct pwf_filter* filter, struct pwf_
 
 /**
  * @brief Reports that `port` on `filter` became unavailable while
- *        running; the filter's other ports are unaffected.
+ *        running, or cannot deliver what it asked for; the filter's other
+ *        ports are unaffected.
  *
- * Runs on the filter's loop thread, once per source an input port loses, and
+ * PWF_ERR_SOURCE_UNAVAILABLE: the port's source went away, or provides
+ * memory the port cannot use. PWF_ERR_INVALID_FORMAT (video and audio input
+ * ports): the source is shared and already runs another pixel format or frame
+ * size, or another sample format, rate or channel count; a filter port has no
+ * converter. In both cases the port delivers no buffers. pwf_filter_port_link()
+ * returns these two itself, so here they concern a port someone else linked.
+ *
+ * Runs on the filter's loop thread, once per source an input port loses or
+ * negotiation it cannot use (again after a restart while that lasts), and
  * never for the application's own unlink, stop or destroy. A stop without
  * drain and pwf_filter_port_unlink() work here. A draining stop,
  * pwf_filter_port_link() and pwf_filter_get_target_video_formats() would wait
@@ -78,7 +87,7 @@ typedef void (*pwf_filter_process_func_t)(struct pwf_filter* filter, struct pwf_
  *
  * @param filter     The filter owning `port`.
  * @param port       The port that became unavailable.
- * @param error_code Why; currently always PWF_ERR_SOURCE_UNAVAILABLE.
+ * @param error_code Why: PWF_ERR_SOURCE_UNAVAILABLE or PWF_ERR_INVALID_FORMAT.
  * @param user_data  The pointer passed to pwf_filter_create().
  */
 typedef void (*pwf_filter_error_func_t)(struct pwf_filter* filter, struct pwf_filter_port* port,
@@ -267,7 +276,7 @@ PWF_API int pwf_filter_set_period_hint(struct pwf_filter* filter, uint32_t max_p
  *
  * @param port   An input port on a started filter.
  * @param target A node name, an object.serial, or "node:port"; naming only a node lets PipeWire pick a compatible port.
- * @return PWF_OK, or an enum pwf_error: NOT_CONFIGURED before start, INVALID_ARG for a bad port or target string, INVALID_STATE for an already-linked port, NOT_FOUND for a target naming no node or port, IN_CALLBACK from inside a callback, INVALID_FORMAT when the link fails to negotiate, TIMEOUT when it does not negotiate in time, NO_MEMORY when an allocation fails, CONNECT_FAILED when the link cannot be created.
+ * @return PWF_OK, or an enum pwf_error: NOT_CONFIGURED before start, INVALID_ARG for a bad port or target string, INVALID_STATE for an already-linked port, NOT_FOUND for a target naming no node or port, IN_CALLBACK from inside a callback, INVALID_FORMAT when the link fails to negotiate or a shared source already runs another format, SOURCE_UNAVAILABLE when a shared source uses memory the port cannot use, TIMEOUT when it does not negotiate in time, NO_MEMORY when an allocation fails, CONNECT_FAILED when the link cannot be created. On any error no link is left behind.
  */
 PWF_API int pwf_filter_port_link(struct pwf_filter_port* port, const char* target);
 

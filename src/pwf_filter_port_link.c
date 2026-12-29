@@ -332,16 +332,24 @@ int pwf_filter_port_link(struct pwf_filter_port* port_handle, const char* target
             break;
         }
     }
-    port->link_wait = NULL;
 
     int result = wait.done ? wait.result : PWF_ERR_TIMEOUT;
+    bool unusable = false;
+    if (result == PWF_OK) {
+        /* A shared source can impose a format or memory this port cannot use. */
+        result = pwf_filter_port_await_usable(port);
+        unusable = result != PWF_OK;
+        if (unusable)
+            pwf_filter_port_log_unusable(port, "released the link");
+    }
+    port->link_wait = NULL;
     if (result != PWF_OK)
         pwf_filter_port_link_release(port);
 
     pw_thread_loop_unlock(filter->conn.loop);
     pw_properties_free(props);
 
-    if (result != PWF_OK)
+    if (result != PWF_OK && !unusable)
         pwf_log_warning("filter '%s': link to '%s' did not negotiate (result=%d)",
                         filter->name ? filter->name : "pwf-filter", target, result);
     return result;

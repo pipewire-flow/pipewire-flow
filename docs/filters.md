@@ -125,6 +125,19 @@ int pwf_filter_set_period_hint(struct pwf_filter* filter, uint32_t max_period_ns
   port, never fabricating an fd. If the linked source cannot provide DMABUF,
   the port simply delivers no buffers and the condition is logged — there is
   no silent CPU-copy fallback. The `fd` is borrowed for the callback only.
+  Consumers of one source share its buffers, and the first one to link
+  settles their format, memory type and count. `pwf_filter_port_link()` to a
+  source already running something the port cannot use returns an error and
+  leaves no link: `PWF_ERR_INVALID_FORMAT` for another pixel format or frame
+  size, `PWF_ERR_SOURCE_UNAVAILABLE` for CPU-mapped buffers on a DMABUF port
+  or unmappable DMABUF buffers on any other. A port someone else links
+  delivers no buffers and gets the same code through the error callback.
+  Link the DMABUF port first and give every consumer the same format. An
+  audio input port is checked the same way, for its sample format, rate and
+  channel count, since a filter port has no converter to adapt them; a
+  microphone another application is recording from, for one, already runs
+  mono F32 DSP ports. The rules are the same as for streams; see
+  [Sharing a source](streams.md#sharing-a-source).
 - **Hold + freshness** — `pwf_filter_port_set_hold(port, true)` (before
   start) makes an input port re-present its single most recent buffer (the
   same DMABUF fd) on cycles with no new data, so a slow camera stays in

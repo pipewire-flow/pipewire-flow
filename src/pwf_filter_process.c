@@ -28,6 +28,10 @@ static bool pwf_filter_input_buffer_present(struct pwf_filter_port* port, struct
 {
     if (!b || b->buffer->n_datas == 0)
         return false;
+    /* A shared source can run a format other than the one asked for; such a
+     * frame would be misread, so it is withheld and the port reports why. */
+    if (atomic_load_explicit(&port->format_mismatch, memory_order_relaxed))
+        return false;
     if (port->use_dmabuf)
         return pwf_dmabuf_buffer_present(b->buffer);
     return b->buffer->datas[0].data != NULL;

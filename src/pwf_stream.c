@@ -50,20 +50,27 @@ void pwf_stream_on_state_changed(void* data, enum pw_stream_state old, enum pw_s
     pw_thread_loop_signal(stream->conn.loop, false);
 }
 
-/* Only a DMABUF-opted stream negotiates a second param after the format,
- * so this is a no-op for every other stream. On success it pushes the
- * deferred Buffers request; on failure it reports the same way a lost
- * source already does. */
+/* A cleared format on a DMABUF stream is a failed DMABUF negotiation,
+ * unless the application's own unlink caused it. */
 static void pwf_stream_on_param_changed(void* data, uint32_t id, const struct spa_pod* param)
 {
     struct pwf_stream* stream = data;
-    if (id != SPA_PARAM_Format || !stream->use_dmabuf)
+    if (id != SPA_PARAM_Format)
         return;
 
     if (param != NULL) {
+        stream->format_clear_expected = false;
+        pwf_stream_check_format(stream, param);
         pwf_stream_dmabuf_update_params(stream);
         return;
     }
+
+    atomic_store(&stream->format_mismatch, false);
+    pw_thread_loop_signal(stream->conn.loop, false);
+    /* PipeWire clears the format (more than once) when the last link goes;
+     * after the application's own unlink that is no failed negotiation. */
+    if (!stream->use_dmabuf || stream->format_clear_expected)
+        return;
 
     pwf_stream_dmabuf_log_unavailable(stream);
     if (stream->state == PWF_STREAM_STATE_RUNNING) {
@@ -87,6 +94,8 @@ static const struct pw_stream_events pwf_stream_events = {
     PW_VERSION_STREAM_EVENTS,
     .state_changed = pwf_stream_on_state_changed,
     .param_changed = pwf_stream_on_param_changed,
+    .add_buffer = pwf_stream_on_add_buffer,
+    .remove_buffer = pwf_stream_on_remove_buffer,
     .process = pwf_stream_on_process,
 };
 
@@ -115,6 +124,13 @@ static void pwf_stream_teardown(struct pwf_stream* stream)
     } else if (stream->pw_stream) {
         pw_stream_destroy(stream->pw_stream);
         stream->pw_stream = NULL;
+    }
+
+    if (stream->report_timer) {
+        pw_thread_loop_lock(stream->conn.loop);
+        pw_loop_destroy_source(pw_thread_loop_get_loop(stream->conn.loop), stream->report_timer);
+        stream->report_timer = NULL;
+        pw_thread_loop_unlock(stream->conn.loop);
     }
 
     pwf_pw_core_teardown(&stream->conn);
@@ -196,6 +212,8 @@ int pwf_stream_internal_connect(struct pwf_stream* stream, const struct spa_pod*
         pw_thread_loop_lock(stream->conn.loop);
         pw_stream_destroy(stream->pw_stream);
         stream->pw_stream = NULL;
+        atomic_store(&stream->format_mismatch, false);
+        stream->buffers_unusable = false;
         pw_thread_loop_unlock(stream->conn.loop);
     }
 
@@ -209,6 +227,17 @@ int pwf_stream_internal_connect(struct pwf_stream* stream, const struct spa_pod*
         pw_properties_set(props, PW_KEY_MEDIA_ROLE, stream->role);
 
     pw_thread_loop_lock(stream->conn.loop);
+
+    if (stream->type == PWF_DATA_VIDEO && !playback && !stream->report_timer) {
+        stream->report_timer =
+            pw_loop_add_timer(pw_thread_loop_get_loop(stream->conn.loop), pwf_stream_on_report, stream);
+        if (!stream->report_timer) {
+            pw_thread_loop_unlock(stream->conn.loop);
+            pw_properties_free(props);
+            pwf_log_error("stream: failed to create the shared-source report timer");
+            return PWF_ERR_CONNECT_FAILED;
+        }
+    }
 
     stream->pw_stream = pw_stream_new(stream->conn.core, "pwf-stream", props);
     if (!stream->pw_stream) {
@@ -330,9 +359,10 @@ int pwf_stream_start(struct pwf_stream* handle)
 
     pw_thread_loop_lock(stream->conn.loop);
     pw_stream_set_active(stream->pw_stream, true);
-    pw_thread_loop_unlock(stream->conn.loop);
-
+    /* Set under the lock, so a report from the loop thread sees it. */
     stream->state = PWF_STREAM_STATE_RUNNING;
+    pwf_stream_schedule_report(stream);
+    pw_thread_loop_unlock(stream->conn.loop);
     return PWF_OK;
 }
 
