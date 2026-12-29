@@ -345,9 +345,9 @@ there is no silent fallback to CPU-mapped delivery. This capability is
 video-capture-only; requesting it on an audio or playback stream is
 rejected the same way an ordinary video config is.
 
-A DMABUF stream that joins a source another consumer already uses can get
-that error even when the source could provide DMABUF on its own; see
-[Sharing a source](#sharing-a-source).
+A DMABUF stream linking to a source another consumer already uses can be
+refused with that error even when the source could provide DMABUF on its own;
+see [Sharing a source](#sharing-a-source).
 
 ## Sharing a source
 
@@ -358,14 +358,18 @@ settles the format, the memory type and the buffer count, and PipeWire hands
 them to every later consumer without asking it and without an error.
 
 A later video consumer is checked against what it asked for. When it cannot
-use what the source already runs, it delivers no frames, the condition is
-logged, and the error callback fires once:
+use what the source already runs, `pwf_stream_link()` returns an error and
+leaves no link behind, so the stream can be reconfigured and linked again:
 
-| What the source already runs | Late consumer | Error callback |
+| What the source already runs | Late consumer | Error |
 | --- | --- | --- |
 | Another pixel format or frame size (the frame rate is not compared) | Any video consumer | `PWF_ERR_INVALID_FORMAT` |
 | CPU-mapped buffers | DMABUF stream | `PWF_ERR_SOURCE_UNAVAILABLE` |
 | DMABUF buffers that cannot be mapped | CPU stream | `PWF_ERR_SOURCE_UNAVAILABLE` |
+
+A stream the session manager wires (autoconnect) has no link call to return
+the error, so it delivers no frames and the error callback fires once with
+the same code instead.
 
 A V4L2 camera's DMABUF buffers can be mapped, so a CPU stream can join a
 camera that a DMABUF consumer opened first; the reverse order fails.
@@ -374,11 +378,12 @@ Without the check, a late consumer that asked for 320x240 on a camera already
 running 640x480 would receive 640x480 frames as if they were 320x240.
 
 To avoid it, give every consumer of one source the same format, and link a
-DMABUF consumer before any CPU one. To recover, release every other link to
-the source and link again: with no other consumer left, the source
-negotiates afresh. Starting the stream again without doing so reports the
-error again. Filter ports follow the same rules; see
-[Filters](filters.md).
+DMABUF consumer before any CPU one. Once every other link to the source is
+gone, the source negotiates afresh and a link with any format it offers
+succeeds. Filter ports follow the same rules, audio input ports included,
+since a filter port has no converter; see [Filters](filters.md). An audio
+stream needs no such check: PipeWire converts its audio to the requested
+format.
 
 ## Error codes
 

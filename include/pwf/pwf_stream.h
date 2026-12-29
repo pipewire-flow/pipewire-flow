@@ -87,7 +87,9 @@ typedef void (*pwf_stream_playback_func_t)(struct pwf_stream* stream, struct pwf
  * PWF_ERR_SOURCE_UNAVAILABLE: the source went away, or provides memory
  * this stream cannot use. PWF_ERR_INVALID_FORMAT (video capture only): the
  * source is shared and already runs another pixel format or frame size. In
- * both cases the stream is stopped and delivers no frames.
+ * both cases the stream is stopped and delivers no frames. pwf_stream_link()
+ * returns these two itself, so here they concern a stream the session
+ * manager wired.
  *
  * Runs on the stream's loop thread. A stop without drain and
  * pwf_stream_unlink() work here, but calls that would wait on this same
@@ -260,7 +262,7 @@ PWF_API int pwf_stream_set_autoconnect(struct pwf_stream* stream, bool enable);
  *
  * @param stream The running stream to wire, with autoconnect off.
  * @param target A node name or an object.serial.
- * @return PWF_OK, or an enum pwf_error: NOT_CONFIGURED before start, INVALID_ARG for a bad target string, INVALID_STATE with autoconnect on or for an already-linked stream, NOT_FOUND for a target naming no node, IN_CALLBACK from inside a callback, TIMEOUT when the stream's ports or a link do not appear in time, INVALID_FORMAT when the target has too few channels or a link fails to negotiate, NO_MEMORY when an allocation fails, CONNECT_FAILED when a link cannot be created.
+ * @return PWF_OK, or an enum pwf_error: NOT_CONFIGURED before start, INVALID_ARG for a bad target string, INVALID_STATE with autoconnect on or for an already-linked stream, NOT_FOUND for a target naming no node, IN_CALLBACK from inside a callback, TIMEOUT when the stream's ports or a link do not appear in time, INVALID_FORMAT when the target has too few channels, a link fails to negotiate, or a shared source already runs another video format, SOURCE_UNAVAILABLE when a shared source uses memory this stream cannot use, NO_MEMORY when an allocation fails, CONNECT_FAILED when a link cannot be created. On any error no link is left behind.
  */
 PWF_API int pwf_stream_link(struct pwf_stream* stream, const char* target);
 
@@ -297,9 +299,10 @@ PWF_API int pwf_stream_set_audio_config(struct pwf_stream* stream, const struct 
  * pwf_stream_set_audio_config().
  *
  * A source shared with another consumer keeps the pixel format and frame
- * size that consumer settled. If they differ from `config`, the stream
- * delivers no frames and pwf_stream_error_func_t (if set) is invoked with
- * PWF_ERR_INVALID_FORMAT once it runs; the frame rate is not compared.
+ * size that consumer settled; the frame rate is not compared. If they differ
+ * from `config`, pwf_stream_link() refuses with PWF_ERR_INVALID_FORMAT. A
+ * stream the session manager wires instead delivers no frames, and
+ * pwf_stream_error_func_t (if set) is invoked with PWF_ERR_INVALID_FORMAT.
  *
  * @param stream The stream to configure; not running and with no links.
  * @param config The requested width, height, pixel format, and frame rate.
@@ -323,11 +326,12 @@ PWF_API int pwf_stream_set_video_config(struct pwf_stream* stream, const struct 
  * the condition is logged and pwf_stream_error_func_t (if set) is invoked
  * with PWF_ERR_SOURCE_UNAVAILABLE, the same path used when a
  * source is lost after connecting. The stream delivers no frames until
- * reconfigured without DMABUF. The same happens when the source is shared
- * and an earlier consumer already settled its buffers on other memory; that
- * lasts until every link to the source is released. Without DMABUF, the
- * same error reports a shared source whose buffers are DMABUF that cannot
- * be mapped.
+ * reconfigured without DMABUF. A shared source whose buffers an earlier
+ * consumer already settled on other memory makes pwf_stream_link() return
+ * PWF_ERR_SOURCE_UNAVAILABLE, or on a stream the session manager wires,
+ * reports the same error; that lasts until every other link to the source is
+ * released. Without DMABUF, the same applies to a shared source whose
+ * buffers are DMABUF that cannot be mapped.
  *
  * A compressed config->pixel_format (MJPG or H264) combined with DMABUF is
  * rejected right away with PWF_ERR_INVALID_ARG instead: that combination
