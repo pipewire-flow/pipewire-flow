@@ -28,43 +28,6 @@ void pwf_stream_dmabuf_log_unavailable(struct pwf_stream* stream)
                     "the stream will deliver no frames");
 }
 
-void pwf_stream_dmabuf_on_add_buffer(void* data, struct pw_buffer* buffer)
-{
-    struct pwf_stream* stream = data;
-    if (!stream->use_dmabuf || stream->dmabuf_unusable || pwf_dmabuf_buffer_present(buffer->buffer))
-        return;
-    stream->dmabuf_unusable = true;
-    pwf_stream_dmabuf_schedule_report(stream);
-}
-
-void pwf_stream_dmabuf_on_remove_buffer(void* data, struct pw_buffer* buffer)
-{
-    struct pwf_stream* stream = data;
-    (void)buffer;
-    stream->dmabuf_unusable = false;
-}
-
-void pwf_stream_dmabuf_schedule_report(struct pwf_stream* stream)
-{
-    if (stream->dmabuf_unusable && stream->dmabuf_timer)
-        pwf_dmabuf_arm_report(stream->conn.loop, stream->dmabuf_timer);
-}
-
-void pwf_stream_dmabuf_on_report(void* data, uint64_t expirations)
-{
-    struct pwf_stream* stream = data;
-    (void)expirations;
-    /* Buffers can arrive before the start; pwf_stream_start() asks again. */
-    if (!stream->dmabuf_unusable || stream->state != PWF_STREAM_STATE_RUNNING)
-        return;
-
-    stream->state = PWF_STREAM_STATE_STOPPED;
-    pwf_log_warning("stream: the source is shared and already uses buffers that are not DMABUF; "
-                    "the stream will deliver no frames");
-    if (stream->error_cb)
-        stream->error_cb(stream, PWF_ERR_SOURCE_UNAVAILABLE, stream->user_data);
-}
-
 size_t pwf_stream_buffer_get_dmabuf_planes(const struct pwf_stream_buffer* buf, struct pwf_dmabuf_plane* planes,
                                            size_t planes_len)
 {

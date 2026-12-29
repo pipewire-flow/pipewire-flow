@@ -3,6 +3,7 @@
 #ifndef PWF_STREAM_INTERNAL_H
 #define PWF_STREAM_INTERNAL_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #include <pipewire/pipewire.h>
@@ -11,6 +12,7 @@
 
 #include "pwf/pwf_stream.h"
 #include "pwf_pw_core_internal.h"
+#include "pwf_spa_format_internal.h"
 
 enum pwf_stream_state {
     PWF_STREAM_STATE_CREATED,
@@ -32,12 +34,6 @@ struct pwf_audio_format_state {
     enum spa_audio_format format;
 };
 
-struct pwf_video_format_state {
-    int width;
-    int height;
-    enum spa_video_format format;
-};
-
 /* One audio/video capture session, or one audio playback session. */
 struct pwf_stream {
     enum pwf_data_type type;
@@ -46,7 +42,7 @@ struct pwf_stream {
     bool format_set;
     union {
         struct pwf_audio_format_state audio;
-        struct pwf_video_format_state video;
+        struct pwf_spa_video_desc video; /* what the application asked for */
     } format;
 
     /* Playback only: frame stride, and the rate-limit state for the
@@ -70,11 +66,18 @@ struct pwf_stream {
     uint64_t dmabuf_unretrieved_last_log_ns;
     uint64_t dmabuf_unretrieved_suppressed;
 
-    /* DMABUF streams only. dmabuf_unusable is set while the buffers in use
-     * are not DMABUF, which a source shared with an earlier CPU consumer
-     * hands over without an error. dmabuf_timer reports it if it lasts. */
-    bool dmabuf_unusable;
-    struct spa_source* dmabuf_timer;
+    /* Video capture only. A source shared with an earlier consumer keeps the
+     * format and buffers that consumer settled, and PipeWire hands them to
+     * this stream too, without an error. format_mismatch is set while the
+     * negotiated format is not the requested one, and the data thread reads
+     * it to withhold frames the application could not read; negotiated is
+     * that format, for the report. buffers_unusable is set while the buffers
+     * in use cannot be delivered: not DMABUF on a DMABUF stream, not
+     * CPU-mappable on any other. report_timer reports either if it lasts. */
+    atomic_bool format_mismatch;
+    struct pwf_spa_video_desc negotiated;
+    bool buffers_unusable;
+    struct spa_source* report_timer;
 
     pwf_stream_data_func_t data_cb;
     pwf_stream_playback_func_t playback_cb;
@@ -151,17 +154,25 @@ void pwf_stream_dmabuf_update_params(struct pwf_stream* stream);
  * so the stream delivers no frames. A no-op for a non-DMABUF stream. */
 void pwf_stream_dmabuf_log_unavailable(struct pwf_stream* stream);
 
+/* Compares a video capture stream's negotiated Format `param` with what it
+ * asked for, and sets or clears format_mismatch. A no-op on any other stream.
+ * Called from param_changed on the loop thread. */
+void pwf_stream_check_format(struct pwf_stream* stream, const struct spa_pod* param);
+
 /* .add_buffer/.remove_buffer callbacks registered on the underlying
- * pw_stream; track whether a DMABUF stream was handed other memory. */
-void pwf_stream_dmabuf_on_add_buffer(void* data, struct pw_buffer* buffer);
-void pwf_stream_dmabuf_on_remove_buffer(void* data, struct pw_buffer* buffer);
+ * pw_stream; track whether a video capture stream was handed buffers it
+ * cannot deliver. */
+void pwf_stream_on_add_buffer(void* data, struct pw_buffer* buffer);
+void pwf_stream_on_remove_buffer(void* data, struct pw_buffer* buffer);
 
-/* Schedules the report of unusable buffers on the loop thread; a no-op when
- * the buffers are fine. Must be called with the loop locked or on its thread. */
-void pwf_stream_dmabuf_schedule_report(struct pwf_stream* stream);
+/* Schedules the report of a mismatched format or unusable buffers on the
+ * loop thread; a no-op when neither is the case. Must be called with the loop
+ * locked or on its thread. */
+void pwf_stream_schedule_report(struct pwf_stream* stream);
 
-/* Loop timer callback: reports unusable buffers if the stream is running. */
-void pwf_stream_dmabuf_on_report(void* data, uint64_t expirations);
+/* Loop timer callback: reports a mismatched format or unusable buffers if
+ * the stream is running, and stops it. */
+void pwf_stream_on_report(void* data, uint64_t expirations);
 
 /* One stream channel joined to one device port. */
 struct pwf_stream_link {

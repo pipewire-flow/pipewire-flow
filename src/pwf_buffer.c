@@ -42,6 +42,13 @@ void pwf_stream_on_process(void* data)
     if (!b)
         return;
 
+    /* A shared source can run a format other than the one asked for; such a
+     * frame would be misread, so it is withheld and the stream reports why. */
+    if (atomic_load_explicit(&stream->format_mismatch, memory_order_relaxed)) {
+        pw_stream_queue_buffer(stream->pw_stream, b);
+        return;
+    }
+
     struct spa_buffer* buf = b->buffer;
 
     /* SPA_META_Header carries the source's capture clock (ALSA/V4L2,

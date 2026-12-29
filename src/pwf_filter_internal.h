@@ -4,6 +4,7 @@
 #define PWF_FILTER_INTERNAL_H
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #include <pipewire/filter.h>
@@ -12,6 +13,7 @@
 
 #include "pwf/pwf_filter.h"
 #include "pwf_pw_core_internal.h"
+#include "pwf_spa_format_internal.h"
 
 enum pwf_filter_state {
     PWF_FILTER_STATE_CREATED,
@@ -27,12 +29,6 @@ struct pwf_filter_audio_port_state {
     int sample_rate;
     int channels;
     enum spa_audio_format format;
-};
-
-struct pwf_filter_video_port_state {
-    int width;
-    int height;
-    enum spa_video_format format;
 };
 
 /* One event staged via pwf_filter_port_push_event(), owning a copy of
@@ -59,7 +55,7 @@ struct pwf_filter_port {
     enum pwf_data_type media_type;
     union {
         struct pwf_filter_audio_port_state audio;
-        struct pwf_filter_video_port_state video;
+        struct pwf_spa_video_desc video; /* what the application asked for */
     } config;
 
     /* Staged application-pushed buffer (input ports only), consumed and
@@ -118,8 +114,17 @@ struct pwf_filter_port {
      * accessor to read; NULL outside a cycle or when no buffer arrived. */
     bool use_dmabuf;
     struct spa_buffer* current_dmabuf_buf;
-    bool dmabuf_unusable; /* The buffers in use are not DMABUF: the source is shared
-                             and an earlier consumer settled their memory. */
+
+    /* Video input ports only. A source shared with an earlier consumer keeps
+     * the format and buffers that consumer settled, and PipeWire hands them
+     * to this port too, without an error. format_mismatch is set while the
+     * negotiated format is not the requested one, and the data thread reads
+     * it to withhold frames; negotiated is that format, for the report.
+     * buffers_unusable is set while the buffers in use cannot be delivered:
+     * not DMABUF on a DMABUF port, not CPU-mappable on any other. */
+    atomic_bool format_mismatch;
+    struct pwf_spa_video_desc negotiated;
+    bool buffers_unusable;
 
     /* Hold: when enabled, an input cycle with no new data re-presents the
      * port's most recent buffer. `held` is the retained dequeued PipeWire
@@ -169,7 +174,7 @@ struct pwf_filter {
     struct pwf_pw_core_conn conn;
     struct pw_filter* pw_filter;
     struct spa_hook filter_listener;
-    struct spa_source* dmabuf_timer; /* Reports ports that stay dmabuf_unusable. */
+    struct spa_source* report_timer; /* Reports ports left with a mismatched format or unusable buffers. */
 
     /* This lock guards what input-port pushes stage. The cycle only try-locks
      * it, so the data thread never waits on an application thread. */
@@ -258,17 +263,24 @@ void pwf_filter_dmabuf_update_params(struct pwf_filter_port* port);
  * the port delivers no buffers. A no-op for a non-DMABUF port. */
 void pwf_filter_dmabuf_log_unavailable(struct pwf_filter_port* port);
 
+/* Compares a video input port's negotiated Format `param` with what it
+ * asked for, and sets or clears format_mismatch. A no-op on any other port.
+ * Called from param_changed on the loop thread. */
+void pwf_filter_check_format(struct pwf_filter* filter, struct pwf_filter_port* port, const struct spa_pod* param);
+
 /* .add_buffer/.remove_buffer callbacks registered on the underlying
- * pw_filter; track whether a DMABUF port was handed other memory. */
-void pwf_filter_dmabuf_on_add_buffer(void* data, void* port_data, struct pw_buffer* buffer);
-void pwf_filter_dmabuf_on_remove_buffer(void* data, void* port_data, struct pw_buffer* buffer);
+ * pw_filter; track whether a video input port was handed buffers it cannot
+ * deliver. */
+void pwf_filter_on_add_buffer(void* data, void* port_data, struct pw_buffer* buffer);
+void pwf_filter_on_remove_buffer(void* data, void* port_data, struct pw_buffer* buffer);
 
-/* Lets ports whose buffers are still unusable be reported again after a
- * restart. Must be called with the loop locked. */
-void pwf_filter_dmabuf_rearm_reports(struct pwf_filter* filter);
+/* Lets ports still left with a mismatched format or unusable buffers be
+ * reported again after a restart. Must be called with the loop locked. */
+void pwf_filter_rearm_reports(struct pwf_filter* filter);
 
-/* Loop timer callback: reports each port with unusable buffers once. */
-void pwf_filter_dmabuf_on_report(void* data, uint64_t expirations);
+/* Loop timer callback: reports each port left with a mismatched format or
+ * unusable buffers, once per negotiation. */
+void pwf_filter_on_report(void* data, uint64_t expirations);
 
 /* Numerator of the "num/48000" node.latency time ratio for a period hint
  * of `period_ns` nanoseconds (floored, min 1). Exposed for unit testing. */

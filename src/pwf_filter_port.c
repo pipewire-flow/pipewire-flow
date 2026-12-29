@@ -295,9 +295,7 @@ struct pwf_filter_port* pwf_filter_add_video_port_ex(struct pwf_filter* handle,
     port->filter = filter;
     port->direction = direction;
     port->media_type = PWF_DATA_VIDEO;
-    port->config.video.width = config->width;
-    port->config.video.height = config->height;
-    port->config.video.format = fmt;
+    pwf_spa_video_desc_from_config(&port->config.video, config, fmt);
     port->use_dmabuf = want_dmabuf;
 
     if (!pwf_filter_register_port(filter, port, __func__))

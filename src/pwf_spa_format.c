@@ -80,6 +80,62 @@ const char* pwf_spa_pixel_format_name(enum spa_video_format format)
     return name ? name : "unknown";
 }
 
+void pwf_spa_video_desc_from_config(struct pwf_spa_video_desc* desc, const struct pwf_video_config* config,
+                                    enum spa_video_format fmt)
+{
+    desc->subtype = pwf_spa_pixel_format_is_mjpg(config->pixel_format)   ? SPA_MEDIA_SUBTYPE_mjpg
+                    : pwf_spa_pixel_format_is_h264(config->pixel_format) ? SPA_MEDIA_SUBTYPE_h264
+                                                                         : SPA_MEDIA_SUBTYPE_raw;
+    desc->format = fmt;
+    desc->width = (uint32_t)config->width;
+    desc->height = (uint32_t)config->height;
+}
+
+bool pwf_spa_video_desc_parse(const struct spa_pod* param, struct pwf_spa_video_desc* desc)
+{
+    uint32_t media_type, media_subtype;
+    if (!param || spa_format_parse(param, &media_type, &media_subtype) < 0 || media_type != SPA_MEDIA_TYPE_video)
+        return false;
+
+    struct spa_rectangle size = SPA_RECTANGLE(0, 0);
+    enum spa_video_format format = SPA_VIDEO_FORMAT_ENCODED;
+    if (media_subtype == SPA_MEDIA_SUBTYPE_raw) {
+        struct spa_video_info_raw info;
+        if (spa_format_video_raw_parse(param, &info) < 0)
+            return false;
+        format = info.format;
+        size = info.size;
+    } else if (media_subtype == SPA_MEDIA_SUBTYPE_mjpg || media_subtype == SPA_MEDIA_SUBTYPE_h264) {
+        if (spa_pod_parse_object(param, SPA_TYPE_OBJECT_Format, NULL, SPA_FORMAT_VIDEO_size,
+                                 SPA_POD_Rectangle(&size)) < 0)
+            return false;
+    } else {
+        return false;
+    }
+
+    desc->subtype = media_subtype;
+    desc->format = format;
+    desc->width = size.width;
+    desc->height = size.height;
+    return true;
+}
+
+bool pwf_spa_video_desc_equal(const struct pwf_spa_video_desc* a, const struct pwf_spa_video_desc* b)
+{
+    return a->subtype == b->subtype && a->format == b->format && a->width == b->width && a->height == b->height;
+}
+
+const char* pwf_spa_video_desc_format_name(const struct pwf_spa_video_desc* desc)
+{
+    if (desc->subtype == SPA_MEDIA_SUBTYPE_mjpg)
+        return "MJPG";
+    if (desc->subtype == SPA_MEDIA_SUBTYPE_h264)
+        return "H264";
+    if (desc->subtype != SPA_MEDIA_SUBTYPE_raw || desc->format == SPA_VIDEO_FORMAT_ENCODED)
+        return "unknown";
+    return pwf_spa_pixel_format_name(desc->format);
+}
+
 const struct spa_pod* pwf_spa_build_video_format(struct spa_pod_builder* b, const struct pwf_video_config* config,
                                                   enum spa_video_format fmt)
 {

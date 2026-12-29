@@ -54,15 +54,16 @@ int pwf_stream_set_video_config_ex(struct pwf_stream* handle, const struct pwf_v
     if (!use_dmabuf)
         params[n_params++] = pwf_spa_build_cpu_buffers(&b);
 
+    /* Recorded before connecting, since the negotiated format is checked
+     * against it as soon as the new pw_stream can negotiate one. */
+    pwf_spa_video_desc_from_config(&stream->format.video, config, fmt);
+
     /* pwf_stream_internal_connect() owns stream->use_dmabuf: it must set
      * it only once the new pw_stream exists, not before. */
     int res = pwf_stream_internal_connect(stream, params, n_params, use_dmabuf);
     if (res < 0)
         return res;
 
-    stream->format.video.width = config->width;
-    stream->format.video.height = config->height;
-    stream->format.video.format = fmt;
     stream->format_set = true;
     stream->state = PWF_STREAM_STATE_FORMAT_SET;
     return PWF_OK;

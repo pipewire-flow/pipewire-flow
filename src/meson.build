@@ -14,10 +14,12 @@ pipewire_flow_sources = files(
   'pwf_filter_port.c',
   'pwf_filter_process.c',
   'pwf_filter_event.c',
+  'pwf_filter_check.c',
   'pwf_filter_dmabuf.c',
   'pwf_filter_port_link.c',
   'pwf_dmabuf.c',
   'pwf_rate_limit.c',
+  'pwf_stream_check.c',
   'pwf_stream_dmabuf.c',
 )
 
