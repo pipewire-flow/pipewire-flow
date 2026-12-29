@@ -25,7 +25,10 @@ static void on_error(struct pwf_stream* stream, enum pwf_error error_code, void*
 {
     (void)stream;
     (void)user_data;
-    fprintf(stderr, "video: source lost (%s)\n", pwf_strerror(error_code));
+    if (error_code == PWF_ERR_INVALID_FORMAT)
+        fprintf(stderr, "video: the camera is shared and already runs another format (%s)\n", pwf_strerror(error_code));
+    else
+        fprintf(stderr, "video: source lost (%s)\n", pwf_strerror(error_code));
     g_running = 0;
 }
 
