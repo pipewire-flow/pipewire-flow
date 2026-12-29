@@ -197,8 +197,61 @@ static void test_stream_report_path(void)
     }
 }
 
+static atomic_int g_port_errors, g_port_last_error;
+
+static void on_port_error(struct pwf_filter* filter, struct pwf_filter_port* port, enum pwf_error error_code,
+                          void* user_data)
+{
+    (void)filter;
+    (void)port;
+    (void)user_data;
+    atomic_store(&g_port_last_error, error_code);
+    atomic_fetch_add(&g_port_errors, 1);
+}
+
+/* A mismatch report must not hide a later lost source, and a restart must
+ * not turn the application's own unlink into one. */
+static void test_port_report_flags(void)
+{
+    uint8_t storage[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
+    struct spa_video_info_raw other = { .format = SPA_VIDEO_FORMAT_RGB, .size = SPA_RECTANGLE(32, 24) };
+    const struct spa_pod* param = spa_format_video_raw_build(&b, SPA_PARAM_Format, &other);
+    const struct pwf_video_config cfg = { .width = 64, .height = 48, .pixel_format = "RGB" };
+
+    for (int own_unlink = 0; own_unlink <= 1; own_unlink++) {
+        atomic_store(&g_port_errors, 0);
+        struct pwf_filter* f = pwf_filter_create("pwf-test-report-flags", on_process, NULL);
+        PWF_ASSERT(f != NULL);
+        PWF_ASSERT_EQ(pwf_filter_set_error_callback(f, on_port_error), PWF_OK);
+        struct pwf_filter_port* port = pwf_filter_add_video_port(f, PWF_FILTER_PORT_INPUT, &cfg);
+        PWF_ASSERT(port != NULL);
+        PWF_ASSERT_EQ(pwf_filter_start(f), PWF_OK);
+
+        pw_thread_loop_lock(f->conn.loop);
+        pwf_filter_on_param_changed(f, port, SPA_PARAM_Format, param);
+        if (own_unlink) {
+            port->loss_reported = true;
+            pwf_filter_rearm_reports(f);
+        }
+        pw_thread_loop_unlock(f->conn.loop);
+        usleep(700 * 1000);
+        PWF_ASSERT_EQ(atomic_load(&g_port_errors), own_unlink ? 0 : 1);
+
+        pw_thread_loop_lock(f->conn.loop);
+        pwf_filter_on_param_changed(f, port, SPA_PARAM_Format, NULL);
+        pw_thread_loop_unlock(f->conn.loop);
+        PWF_ASSERT_EQ(atomic_load(&g_port_errors), own_unlink ? 0 : 2);
+        if (!own_unlink)
+            PWF_ASSERT_EQ(atomic_load(&g_port_last_error), PWF_ERR_SOURCE_UNAVAILABLE);
+
+        pwf_filter_destroy(f);
+    }
+}
+
 int main(void)
 {
+    test_port_report_flags();
     test_video_desc();
     test_removed_held_buffer();
     test_audio_port_check();
