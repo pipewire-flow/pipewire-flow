@@ -269,8 +269,8 @@ void pwf_filter_dmabuf_log_unavailable(struct pwf_filter_port* port);
 void pwf_filter_check_format(struct pwf_filter* filter, struct pwf_filter_port* port, const struct spa_pod* param);
 
 /* .add_buffer/.remove_buffer callbacks registered on the underlying
- * pw_filter; track whether a video input port was handed buffers it cannot
- * deliver. */
+ * pw_filter. They track whether a video input port was handed buffers it
+ * cannot deliver, and drop a held buffer that PipeWire takes away. */
 void pwf_filter_on_add_buffer(void* data, void* port_data, struct pw_buffer* buffer);
 void pwf_filter_on_remove_buffer(void* data, void* port_data, struct pw_buffer* buffer);
 

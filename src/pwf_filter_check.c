@@ -29,6 +29,16 @@ void pwf_filter_check_format(struct pwf_filter* filter, struct pwf_filter_port* 
         pwf_arm_report(filter->conn.loop, filter->report_timer);
 }
 
+/* Returns a held buffer's hold state to empty, so it is never re-presented or
+ * queued again once PipeWire has taken the buffer back. */
+static void pwf_filter_drop_hold(struct pwf_filter_port* port)
+{
+    port->held = NULL;
+    port->has_held = false;
+    port->held_data = NULL;
+    port->held_dmabuf_buf = NULL;
+}
+
 void pwf_filter_on_add_buffer(void* data, void* port_data, struct pw_buffer* buffer)
 {
     struct pwf_filter* filter = data;
@@ -50,9 +60,11 @@ void pwf_filter_on_remove_buffer(void* data, void* port_data, struct pw_buffer* 
 {
     struct pwf_filter_port* port = port_data;
     (void)data;
-    (void)buffer;
-    if (port)
-        port->buffers_unusable = false;
+    if (!port)
+        return;
+    port->buffers_unusable = false;
+    if (port->held == buffer)
+        pwf_filter_drop_hold(port);
 }
 
 void pwf_filter_rearm_reports(struct pwf_filter* filter)
