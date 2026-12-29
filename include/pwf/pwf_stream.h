@@ -81,7 +81,13 @@ typedef void (*pwf_stream_playback_func_t)(struct pwf_stream* stream, struct pwf
                                             void* user_data);
 
 /**
- * @brief Reports that `stream`'s source became unavailable while running.
+ * @brief Reports that `stream`'s source became unavailable while running,
+ *        or that it cannot deliver what the stream asked for.
+ *
+ * PWF_ERR_SOURCE_UNAVAILABLE: the source went away, or provides memory
+ * this stream cannot use. PWF_ERR_INVALID_FORMAT (video capture only): the
+ * source is shared and already runs another pixel format or frame size. In
+ * both cases the stream is stopped and delivers no frames.
  *
  * Runs on the stream's loop thread. A stop without drain and
  * pwf_stream_unlink() work here, but calls that would wait on this same
@@ -90,7 +96,7 @@ typedef void (*pwf_stream_playback_func_t)(struct pwf_stream* stream, struct pwf
  * and only logs, so re-route or destroy the stream after the callback returns.
  *
  * @param stream     The affected stream.
- * @param error_code Why; currently always PWF_ERR_SOURCE_UNAVAILABLE.
+ * @param error_code Why: PWF_ERR_SOURCE_UNAVAILABLE or PWF_ERR_INVALID_FORMAT.
  * @param user_data  The pointer passed to pwf_stream_create()/pwf_stream_create_playback().
  */
 typedef void (*pwf_stream_error_func_t)(struct pwf_stream* stream, enum pwf_error error_code, void* user_data);
@@ -290,6 +296,11 @@ PWF_API int pwf_stream_set_audio_config(struct pwf_stream* stream, const struct 
  * Connects the stream, with the same restriction on calling it again as
  * pwf_stream_set_audio_config().
  *
+ * A source shared with another consumer keeps the pixel format and frame
+ * size that consumer settled. If they differ from `config`, the stream
+ * delivers no frames and pwf_stream_error_func_t (if set) is invoked with
+ * PWF_ERR_INVALID_FORMAT once it runs; the frame rate is not compared.
+ *
  * @param stream The stream to configure; not running and with no links.
  * @param config The requested width, height, pixel format, and frame rate.
  * @return PWF_OK, PWF_ERR_INVALID_ARG (NULL stream/config, or not a video-capture stream), PWF_ERR_INVALID_FORMAT (unrecognized pixel format or out-of-range dimension), PWF_ERR_INVALID_STATE (running or linked), PWF_ERR_IN_CALLBACK (from inside a callback), or PWF_ERR_CONNECT_FAILED.
@@ -314,7 +325,9 @@ PWF_API int pwf_stream_set_video_config(struct pwf_stream* stream, const struct 
  * source is lost after connecting. The stream delivers no frames until
  * reconfigured without DMABUF. The same happens when the source is shared
  * and an earlier consumer already settled its buffers on other memory; that
- * lasts until every link to the source is released.
+ * lasts until every link to the source is released. Without DMABUF, the
+ * same error reports a shared source whose buffers are DMABUF that cannot
+ * be mapped.
  *
  * A compressed config->pixel_format (MJPG or H264) combined with DMABUF is
  * rejected right away with PWF_ERR_INVALID_ARG instead: that combination

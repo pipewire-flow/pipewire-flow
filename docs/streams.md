@@ -345,13 +345,40 @@ there is no silent fallback to CPU-mapped delivery. This capability is
 video-capture-only; requesting it on an audio or playback stream is
 rejected the same way an ordinary video config is.
 
-Consumers of one source share its buffers, and the first one to link settles
-their memory type and count. A DMABUF stream that joins a source already
-feeding a CPU-mapped consumer therefore gets the same
-`PWF_ERR_SOURCE_UNAVAILABLE`, even though the source could provide DMABUF on
-its own. Link the DMABUF consumer first, or release every other link to the
-source and link again. Starting the stream again without doing so reports the
-error again.
+A DMABUF stream that joins a source another consumer already uses can get
+that error even when the source could provide DMABUF on its own; see
+[Sharing a source](#sharing-a-source).
+
+## Sharing a source
+
+PipeWire opens a camera once, however many consumers link to it. The source
+negotiates one format and allocates one set of buffers, and every consumer
+receives those same buffers, so nothing is copied. The first consumer to link
+settles the format, the memory type and the buffer count, and PipeWire hands
+them to every later consumer without asking it and without an error.
+
+A later video consumer is checked against what it asked for. When it cannot
+use what the source already runs, it delivers no frames, the condition is
+logged, and the error callback fires once:
+
+| What the source already runs | Late consumer | Error callback |
+| --- | --- | --- |
+| Another pixel format or frame size (the frame rate is not compared) | Any video consumer | `PWF_ERR_INVALID_FORMAT` |
+| CPU-mapped buffers | DMABUF stream | `PWF_ERR_SOURCE_UNAVAILABLE` |
+| DMABUF buffers that cannot be mapped | CPU stream | `PWF_ERR_SOURCE_UNAVAILABLE` |
+
+A V4L2 camera's DMABUF buffers can be mapped, so a CPU stream can join a
+camera that a DMABUF consumer opened first; the reverse order fails.
+
+Without the check, a late consumer that asked for 320x240 on a camera already
+running 640x480 would receive 640x480 frames as if they were 320x240.
+
+To avoid it, give every consumer of one source the same format, and link a
+DMABUF consumer before any CPU one. To recover, release every other link to
+the source and link again: with no other consumer left, the source
+negotiates afresh. Starting the stream again without doing so reports the
+error again. Filter ports follow the same rules; see
+[Filters](filters.md).
 
 ## Error codes
 
@@ -364,9 +391,9 @@ log output.
 | --- | --- | --- |
 | `PWF_ERR_INVALID_ARG` | A NULL or out-of-range argument, or a call this kind of stream or port never accepts | Fix the call |
 | `PWF_ERR_CONNECT_FAILED` | PipeWire could not be reached, or would not create the stream, link or query | Check that the daemon is running |
-| `PWF_ERR_INVALID_FORMAT` | A format the library cannot name, a link whose formats do not negotiate, or a target with too few channels | Pick a format or target that fits |
+| `PWF_ERR_INVALID_FORMAT` | A format the library cannot name, a link whose formats do not negotiate, or a target with too few channels; through the error callback, a shared source that already runs another format | Pick a format or target that fits |
 | `PWF_ERR_NOT_CONFIGURED` | A required earlier step is missing: a format before start, start before link, a link before unlink, a target before asking for its formats | Make that call first |
-| `PWF_ERR_SOURCE_UNAVAILABLE` | Reported to the error callback when the source goes away or cannot provide the requested memory | Re-route or reconfigure |
+| `PWF_ERR_SOURCE_UNAVAILABLE` | Reported to the error callback when the source goes away, or cannot provide memory the stream can use | Re-route or reconfigure |
 | `PWF_ERR_IN_CALLBACK` | The call was made inside one of the object's own callbacks | Make it after the callback returns |
 | `PWF_ERR_NOT_FOUND` | No node in the graph matches the target | List the targets again |
 | `PWF_ERR_TIMEOUT` | PipeWire did not answer, or a link did not negotiate, in time | Retry the call |

@@ -67,9 +67,16 @@ typedef void (*pwf_filter_process_func_t)(struct pwf_filter* filter, struct pwf_
 
 /**
  * @brief Reports that `port` on `filter` became unavailable while
- *        running; the filter's other ports are unaffected.
+ *        running, or cannot deliver what it asked for; the filter's other
+ *        ports are unaffected.
  *
- * Runs on the filter's loop thread, once per source an input port loses, and
+ * PWF_ERR_SOURCE_UNAVAILABLE: the port's source went away, or provides
+ * memory the port cannot use. PWF_ERR_INVALID_FORMAT (video input ports
+ * only): the source is shared and already runs another pixel format or frame
+ * size. In both cases the port delivers no buffers.
+ *
+ * Runs on the filter's loop thread, once per source an input port loses or
+ * negotiation it cannot use (again after a restart while that lasts), and
  * never for the application's own unlink, stop or destroy. A stop without
  * drain and pwf_filter_port_unlink() work here. A draining stop,
  * pwf_filter_port_link() and pwf_filter_get_target_video_formats() would wait
@@ -78,7 +85,7 @@ typedef void (*pwf_filter_process_func_t)(struct pwf_filter* filter, struct pwf_
  *
  * @param filter     The filter owning `port`.
  * @param port       The port that became unavailable.
- * @param error_code Why; currently always PWF_ERR_SOURCE_UNAVAILABLE.
+ * @param error_code Why: PWF_ERR_SOURCE_UNAVAILABLE or PWF_ERR_INVALID_FORMAT.
  * @param user_data  The pointer passed to pwf_filter_create().
  */
 typedef void (*pwf_filter_error_func_t)(struct pwf_filter* filter, struct pwf_filter_port* port,
