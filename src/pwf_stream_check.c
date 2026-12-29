@@ -5,6 +5,7 @@
 
 #include "pwf_dmabuf_internal.h"
 #include "pwf_log_internal.h"
+#include "pwf_report_internal.h"
 #include "pwf_stream_internal.h"
 
 static bool pwf_stream_is_video_capture(const struct pwf_stream* stream)
@@ -38,11 +39,7 @@ void pwf_stream_on_add_buffer(void* data, struct pw_buffer* buffer)
     if (!pwf_stream_is_video_capture(stream) || stream->buffers_unusable)
         return;
 
-    /* A CPU stream maps its buffers before they are added, so a NULL data
-     * pointer here means the memory cannot be mapped at all. */
-    struct spa_buffer* b = buffer->buffer;
-    bool usable = stream->use_dmabuf ? pwf_dmabuf_buffer_present(b) : (b->n_datas > 0 && b->datas[0].data != NULL);
-    if (usable)
+    if (pwf_buffer_deliverable(buffer->buffer, stream->use_dmabuf))
         return;
     stream->buffers_unusable = true;
     pwf_stream_note_change(stream);
@@ -92,7 +89,8 @@ int pwf_stream_await_usable(struct pwf_stream* stream)
 {
     struct timespec deadline;
     pw_thread_loop_get_time(stream->conn.loop, &deadline, PWF_REPORT_DELAY_NSEC);
-    while (pwf_stream_unusable_code(stream) != PWF_OK) {
+    /* Only buffers are replaced on their own; a format mismatch is settled. */
+    while (pwf_stream_unusable_code(stream) == PWF_ERR_SOURCE_UNAVAILABLE) {
         if (pw_thread_loop_timed_wait_full(stream->conn.loop, &deadline) < 0)
             break;
     }
@@ -103,9 +101,9 @@ void pwf_stream_on_report(void* data, uint64_t expirations)
 {
     struct pwf_stream* stream = data;
     (void)expirations;
-    /* Buffers can arrive before the start; pwf_stream_start() asks again. A
-     * link call in progress reports through its own return value instead. */
-    if (stream->state != PWF_STREAM_STATE_RUNNING || stream->linking)
+    /* Not reported: before the start (start asks again), during a link call
+     * (it returns the error), or after the application's own unlink. */
+    if (stream->state != PWF_STREAM_STATE_RUNNING || stream->linking || stream->format_clear_expected)
         return;
 
     enum pwf_error code = pwf_stream_unusable_code(stream);

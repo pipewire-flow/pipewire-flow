@@ -8,6 +8,7 @@
 #include "pwf_dmabuf_internal.h"
 #include "pwf_filter_internal.h"
 #include "pwf_log_internal.h"
+#include "pwf_report_internal.h"
 
 static bool pwf_filter_port_is_video_input(const struct pwf_filter_port* port)
 {
@@ -42,10 +43,29 @@ static void pwf_filter_note_change(struct pwf_filter* filter, bool unusable)
     pw_thread_loop_signal(filter->conn.loop, false);
 }
 
+/* An output port cannot withhold what it writes, so a consumer that imposed
+ * another format is only logged. */
+static void pwf_filter_check_output_format(struct pwf_filter_port* port, const struct spa_pod* param)
+{
+    struct pwf_spa_video_desc got = { 0 };
+    if (port->media_type != PWF_DATA_VIDEO || !pwf_spa_video_desc_parse(param, &got) ||
+        pwf_spa_video_desc_equal(&got, &port->config.video))
+        return;
+    const struct pwf_spa_video_desc* want = &port->config.video;
+    pwf_log_warning("filter '%s': a video output port negotiated %s %ux%u, not the %s %ux%u it asked for; its "
+                    "consumer was already configured",
+                    port->filter->name ? port->filter->name : "pwf-filter", pwf_spa_video_desc_format_name(&got),
+                    got.width, got.height, pwf_spa_video_desc_format_name(want), want->width, want->height);
+}
+
 void pwf_filter_check_format(struct pwf_filter* filter, struct pwf_filter_port* port, const struct spa_pod* param)
 {
-    if (!port || port->direction != PWF_FILTER_PORT_INPUT)
+    if (!port)
         return;
+    if (port->direction == PWF_FILTER_PORT_OUTPUT) {
+        pwf_filter_check_output_format(port, param);
+        return;
+    }
 
     bool mismatch;
     if (port->media_type == PWF_DATA_VIDEO) {
@@ -82,11 +102,7 @@ void pwf_filter_on_add_buffer(void* data, void* port_data, struct pw_buffer* buf
     if (!pwf_filter_port_is_video_input(port) || port->buffers_unusable)
         return;
 
-    /* A CPU port's buffers are mapped before they are added, so NULL data
-     * means the memory cannot be mapped at all. */
-    struct spa_buffer* b = buffer->buffer;
-    bool usable = port->use_dmabuf ? pwf_dmabuf_buffer_present(b) : (b->n_datas > 0 && b->datas[0].data != NULL);
-    if (usable)
+    if (pwf_buffer_deliverable(buffer->buffer, port->use_dmabuf))
         return;
     port->buffers_unusable = true;
     pwf_filter_note_change(filter, true);
@@ -152,7 +168,8 @@ int pwf_filter_port_await_usable(struct pwf_filter_port* port)
     struct pw_thread_loop* loop = port->filter->conn.loop;
     struct timespec deadline;
     pw_thread_loop_get_time(loop, &deadline, PWF_REPORT_DELAY_NSEC);
-    while (pwf_filter_port_unusable_code(port) != PWF_OK) {
+    /* Only buffers are replaced on their own; a format mismatch is settled. */
+    while (pwf_filter_port_unusable_code(port) == PWF_ERR_SOURCE_UNAVAILABLE) {
         if (pw_thread_loop_timed_wait_full(loop, &deadline) < 0)
             break;
     }
@@ -165,7 +182,7 @@ void pwf_filter_rearm_reports(struct pwf_filter* filter)
     for (size_t i = 0; i < filter->n_ports; i++) {
         struct pwf_filter_port* port = filter->ports[i];
         if (pwf_filter_port_unusable_code(port) != PWF_OK) {
-            port->loss_reported = false;
+            port->unusable_reported = false;
             any = true;
         }
     }
@@ -183,9 +200,11 @@ void pwf_filter_on_report(void* data, uint64_t expirations)
     for (size_t i = 0; i < filter->n_ports; i++) {
         struct pwf_filter_port* port = filter->ports[i];
         enum pwf_error code = pwf_filter_port_unusable_code(port);
-        /* A link call in progress reports through its return value. */
-        if (code == PWF_OK || port->link_wait || !pwf_filter_claim_source_loss(filter, port))
+        /* Not reported during a link call (it returns the error), after the
+         * application's own unlink or a lost source (loss_reported), or twice. */
+        if (code == PWF_OK || port->link_wait || port->loss_reported || port->unusable_reported)
             continue;
+        port->unusable_reported = true;
         pwf_filter_port_log_unusable(port, "the port will deliver no buffers");
         if (filter->error_cb)
             filter->error_cb(filter, port, code, filter->user_data);

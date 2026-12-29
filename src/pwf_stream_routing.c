@@ -388,12 +388,6 @@ int pwf_stream_link(struct pwf_stream* handle, const char* target)
 
 done:
     pw_thread_loop_lock(stream->conn.loop);
-    if (res < 0) {
-        /* The released link's format and buffers leave on their own; nothing
-         * the report timer finds before then is this stream's to report. */
-        atomic_store(&stream->format_mismatch, false);
-        stream->buffers_unusable = false;
-    }
     stream->linking = false;
     pw_thread_loop_unlock(stream->conn.loop);
     return res;

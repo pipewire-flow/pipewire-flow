@@ -54,9 +54,11 @@ int pwf_stream_set_video_config_ex(struct pwf_stream* handle, const struct pwf_v
     if (!use_dmabuf)
         params[n_params++] = pwf_spa_build_cpu_buffers(&b);
 
-    /* Recorded before connecting, since the negotiated format is checked
-     * against it as soon as the new pw_stream can negotiate one. */
+    /* Recorded before connecting; locked, as a still-connected old pw_stream
+     * can check a negotiated format against it on the loop thread. */
+    pw_thread_loop_lock(stream->conn.loop);
     pwf_spa_video_desc_from_config(&stream->format.video, config, fmt);
+    pw_thread_loop_unlock(stream->conn.loop);
 
     /* pwf_stream_internal_connect() owns stream->use_dmabuf: it must set
      * it only once the new pw_stream exists, not before. */

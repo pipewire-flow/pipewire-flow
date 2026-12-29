@@ -24,6 +24,13 @@ bool pwf_dmabuf_buffer_present(struct spa_buffer* b)
     return b->datas[0].type == SPA_DATA_DmaBuf;
 }
 
+bool pwf_buffer_deliverable(struct spa_buffer* b, bool use_dmabuf)
+{
+    if (use_dmabuf)
+        return pwf_dmabuf_buffer_present(b);
+    return b && b->n_datas > 0 && b->datas[0].data != NULL;
+}
+
 size_t pwf_dmabuf_extract_planes(struct spa_buffer* b, struct pwf_dmabuf_plane* planes, size_t planes_len)
 {
     if (!b)
@@ -43,10 +50,4 @@ size_t pwf_dmabuf_extract_planes(struct spa_buffer* b, struct pwf_dmabuf_plane* 
         count++;
     }
     return count;
-}
-
-void pwf_arm_report(struct pw_thread_loop* loop, struct spa_source* timer)
-{
-    struct timespec delay = { .tv_sec = 0, .tv_nsec = PWF_REPORT_DELAY_NSEC };
-    pw_loop_update_timer(pw_thread_loop_get_loop(loop), timer, &delay, NULL, false);
 }

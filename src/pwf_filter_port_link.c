@@ -343,11 +343,8 @@ int pwf_filter_port_link(struct pwf_filter_port* port_handle, const char* target
             pwf_filter_port_log_unusable(port, "released the link");
     }
     port->link_wait = NULL;
-    if (result != PWF_OK) {
+    if (result != PWF_OK)
         pwf_filter_port_link_release(port);
-        atomic_store(&port->format_mismatch, false);
-        port->buffers_unusable = false;
-    }
 
     pw_thread_loop_unlock(filter->conn.loop);
     pw_properties_free(props);

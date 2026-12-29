@@ -19,6 +19,7 @@ pipewire_flow_sources = files(
   'pwf_filter_port_link.c',
   'pwf_dmabuf.c',
   'pwf_rate_limit.c',
+  'pwf_report.c',
   'pwf_stream_check.c',
   'pwf_stream_dmabuf.c',
 )

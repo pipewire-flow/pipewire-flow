@@ -123,6 +123,7 @@ struct pwf_filter_port {
         struct pwf_spa_video_desc video;
     } negotiated;
     bool buffers_unusable;
+    bool unusable_reported; /* apart from loss_reported, so a later loss is still reported */
 
     /* Hold: when enabled, an input cycle with no new data re-presents the
      * port's most recent buffer. `held` is the retained dequeued PipeWire

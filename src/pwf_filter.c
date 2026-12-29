@@ -28,6 +28,7 @@ void pwf_filter_on_param_changed(void* data, void* port_data, uint32_t id, const
          * param now (deferred from add time, which crashes 1.0.5); a
          * no-op for every other port. */
         port->loss_reported = false;
+        port->unusable_reported = false;
         pwf_filter_check_format(filter, port, param);
         pwf_filter_dmabuf_update_params(port);
         return;
