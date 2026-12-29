@@ -224,6 +224,8 @@ void pwf_stream_release_links(struct pwf_stream* stream)
     stream->links = NULL; /* cleared first: destroying a proxy can re-enter */
 
     pw_thread_loop_lock(stream->conn.loop);
+    /* The format PipeWire clears next is this unlink's doing, not a failure. */
+    stream->format_clear_expected = true;
     for (size_t i = 0; i < set->n_links; i++) {
         if (!set->links[i].proxy)
             continue;
@@ -350,6 +352,10 @@ int pwf_stream_link(struct pwf_stream* handle, const char* target)
     set->target_node_id = target_node;
     stream->links = set;
 
+    pw_thread_loop_lock(stream->conn.loop);
+    stream->linking = true;
+    pw_thread_loop_unlock(stream->conn.loop);
+
     for (size_t i = 0; i < pairs; i++) {
         res = pwf_stream_link_one(stream, &set->links[i], we_output ? own_node : target_node,
                                    we_output ? own[i]->id : peer[i]->id, we_output ? target_node : own_node,
@@ -359,16 +365,38 @@ int pwf_stream_link(struct pwf_stream* handle, const char* target)
             /* All or nothing: drop whatever this request already made. */
             pwf_stream_release_links(stream);
             pwf_log_error("stream: linking channel %zu to '%s' failed; released the rest", i, target);
-            return res;
+            goto done;
         }
         pwf_log_info("stream: linked channel %zu -> %s", i, peer[i]->name);
+    }
+
+    /* A shared source can impose a format or memory this stream cannot use. */
+    pw_thread_loop_lock(stream->conn.loop);
+    res = pwf_stream_await_usable(stream);
+    if (res < 0)
+        pwf_stream_log_unusable(stream, "released the link");
+    pw_thread_loop_unlock(stream->conn.loop);
+    if (res < 0) {
+        pwf_stream_release_links(stream);
+        goto done;
     }
 
     if (surplus > 0)
         pwf_log_warning("stream: '%s' has %zu channel(s) this stream does not reach, from %s on",
                         target, surplus, peer[pairs]->name);
+    res = PWF_OK;
 
-    return PWF_OK;
+done:
+    pw_thread_loop_lock(stream->conn.loop);
+    if (res < 0) {
+        /* The released link's format and buffers leave on their own; nothing
+         * the report timer finds before then is this stream's to report. */
+        atomic_store(&stream->format_mismatch, false);
+        stream->buffers_unusable = false;
+    }
+    stream->linking = false;
+    pw_thread_loop_unlock(stream->conn.loop);
+    return res;
 }
 
 int pwf_stream_unlink(struct pwf_stream* handle)

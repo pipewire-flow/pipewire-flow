@@ -50,10 +50,8 @@ void pwf_stream_on_state_changed(void* data, enum pw_stream_state old, enum pw_s
     pw_thread_loop_signal(stream->conn.loop, false);
 }
 
-/* A negotiated format is checked against the request, since a shared
- * source can impose its own. A DMABUF-opted stream then pushes its deferred
- * Buffers request; a cleared format on one is a failed DMABUF negotiation,
- * reported the same way a lost source already is. */
+/* A cleared format on a DMABUF stream is a failed DMABUF negotiation,
+ * unless the application's own unlink caused it. */
 static void pwf_stream_on_param_changed(void* data, uint32_t id, const struct spa_pod* param)
 {
     struct pwf_stream* stream = data;
@@ -61,14 +59,17 @@ static void pwf_stream_on_param_changed(void* data, uint32_t id, const struct sp
         return;
 
     if (param != NULL) {
+        stream->format_clear_expected = false;
         pwf_stream_check_format(stream, param);
         pwf_stream_dmabuf_update_params(stream);
         return;
     }
 
-    /* No format, no frames to withhold. */
     atomic_store(&stream->format_mismatch, false);
-    if (!stream->use_dmabuf)
+    pw_thread_loop_signal(stream->conn.loop, false);
+    /* PipeWire clears the format (more than once) when the last link goes;
+     * after the application's own unlink that is no failed negotiation. */
+    if (!stream->use_dmabuf || stream->format_clear_expected)
         return;
 
     pwf_stream_dmabuf_log_unavailable(stream);
@@ -211,7 +212,6 @@ int pwf_stream_internal_connect(struct pwf_stream* stream, const struct spa_pod*
         pw_thread_loop_lock(stream->conn.loop);
         pw_stream_destroy(stream->pw_stream);
         stream->pw_stream = NULL;
-        /* What the old stream was handed says nothing about the new one. */
         atomic_store(&stream->format_mismatch, false);
         stream->buffers_unusable = false;
         pw_thread_loop_unlock(stream->conn.loop);
@@ -228,8 +228,6 @@ int pwf_stream_internal_connect(struct pwf_stream* stream, const struct spa_pod*
 
     pw_thread_loop_lock(stream->conn.loop);
 
-    /* Any video capture stream can join a shared source that runs another
-     * format or memory, which this timer reports. */
     if (stream->type == PWF_DATA_VIDEO && !playback && !stream->report_timer) {
         stream->report_timer =
             pw_loop_add_timer(pw_thread_loop_get_loop(stream->conn.loop), pwf_stream_on_report, stream);

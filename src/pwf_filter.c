@@ -34,8 +34,7 @@ void pwf_filter_on_param_changed(void* data, void* port_data, uint32_t id, const
     }
 
     /* param == NULL: the port's negotiated format was cleared — its source
-     * is gone, or a DMABUF port's source could not provide DMABUF. No
-     * format, no frames to withhold. */
+     * is gone, or a DMABUF port's source could not provide DMABUF. */
     atomic_store(&port->format_mismatch, false);
     /* An output port's format also clears when its consumer leaves, which loses no source. */
     if (port->direction != PWF_FILTER_PORT_INPUT || !pwf_filter_claim_source_loss(filter, port))

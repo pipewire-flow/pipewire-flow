@@ -12,6 +12,10 @@
  * or SPA_AUDIO_FORMAT_UNKNOWN if unrecognized. */
 enum spa_audio_format pwf_spa_lookup_audio_format(const char* name);
 
+/* Names a sample format for a log message, the reverse of
+ * pwf_spa_lookup_audio_format(); "unknown" if unrecognized. */
+const char* pwf_spa_audio_format_name(enum spa_audio_format format);
+
 /* Builds the raw-audio SPA_TYPE_OBJECT_Format POD for `config`/`fmt`
  * using `b`. Shared by pwf_stream's and pwf_filter's audio format
  * setters so the SPA POD-building code exists only once. Does not
@@ -31,10 +35,8 @@ const char* pwf_spa_pixel_format_name(enum spa_video_format format);
  * caller enumerating a device can skip what it could not ask for anyway. */
 const char* pwf_spa_pixel_format_name_or_null(enum spa_video_format format);
 
-/* What a video consumer asks for exactly, and so what a negotiated format
- * must match for its frames to be readable. The frame rate is left out:
- * fps == 0 lets the source choose, and a source's rate may differ slightly
- * from a whole number. */
+/* What a negotiated video format must match. The frame rate is left out:
+ * fps == 0 lets the source choose, and real rates are not whole numbers. */
 struct pwf_spa_video_desc {
     uint32_t subtype;             /* SPA_MEDIA_SUBTYPE_raw, _mjpg or _h264 */
     enum spa_video_format format; /* the raw pixel layout; SPA_VIDEO_FORMAT_ENCODED otherwise */

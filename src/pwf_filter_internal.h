@@ -115,15 +115,13 @@ struct pwf_filter_port {
     bool use_dmabuf;
     struct spa_buffer* current_dmabuf_buf;
 
-    /* Video input ports only. A source shared with an earlier consumer keeps
-     * the format and buffers that consumer settled, and PipeWire hands them
-     * to this port too, without an error. format_mismatch is set while the
-     * negotiated format is not the requested one, and the data thread reads
-     * it to withhold frames; negotiated is that format, for the report.
-     * buffers_unusable is set while the buffers in use cannot be delivered:
-     * not DMABUF on a DMABUF port, not CPU-mappable on any other. */
+    /* Input ports: what a shared source imposed that the port cannot use.
+     * The data thread reads format_mismatch to withhold buffers. */
     atomic_bool format_mismatch;
-    struct pwf_spa_video_desc negotiated;
+    union {
+        struct pwf_filter_audio_port_state audio;
+        struct pwf_spa_video_desc video;
+    } negotiated;
     bool buffers_unusable;
 
     /* Hold: when enabled, an input cycle with no new data re-presents the
@@ -263,9 +261,7 @@ void pwf_filter_dmabuf_update_params(struct pwf_filter_port* port);
  * the port delivers no buffers. A no-op for a non-DMABUF port. */
 void pwf_filter_dmabuf_log_unavailable(struct pwf_filter_port* port);
 
-/* Compares a video input port's negotiated Format `param` with what it
- * asked for, and sets or clears format_mismatch. A no-op on any other port.
- * Called from param_changed on the loop thread. */
+/* Sets format_mismatch from a video or audio input port's negotiated format. */
 void pwf_filter_check_format(struct pwf_filter* filter, struct pwf_filter_port* port, const struct spa_pod* param);
 
 /* .add_buffer/.remove_buffer callbacks registered on the underlying
@@ -281,6 +277,15 @@ void pwf_filter_rearm_reports(struct pwf_filter* filter);
 /* Loop timer callback: reports each port left with a mismatched format or
  * unusable buffers, once per negotiation. */
 void pwf_filter_on_report(void* data, uint64_t expirations);
+
+/* PWF_ERR_INVALID_FORMAT, PWF_ERR_SOURCE_UNAVAILABLE, or PWF_OK. */
+enum pwf_error pwf_filter_port_unusable_code(const struct pwf_filter_port* port);
+
+void pwf_filter_port_log_unusable(const struct pwf_filter_port* port, const char* outcome);
+
+/* Waits up to the report delay for the port to become usable, as PipeWire can
+ * briefly hand over buffers it replaces at once. Loop must be locked. */
+int pwf_filter_port_await_usable(struct pwf_filter_port* port);
 
 /* Numerator of the "num/48000" node.latency time ratio for a period hint
  * of `period_ns` nanoseconds (floored, min 1). Exposed for unit testing. */

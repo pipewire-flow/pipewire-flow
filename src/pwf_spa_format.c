@@ -31,6 +31,15 @@ enum spa_audio_format pwf_spa_lookup_audio_format(const char* name)
     return SPA_AUDIO_FORMAT_UNKNOWN;
 }
 
+const char* pwf_spa_audio_format_name(enum spa_audio_format format)
+{
+    for (size_t i = 0; i < SPA_N_ELEMENTS(pwf_audio_sample_formats); i++) {
+        if (pwf_audio_sample_formats[i].format == format)
+            return pwf_audio_sample_formats[i].name;
+    }
+    return "unknown";
+}
+
 const struct spa_pod* pwf_spa_build_audio_format(struct spa_pod_builder* b, const struct pwf_audio_config* config,
                                                   enum spa_audio_format fmt)
 {

@@ -16,9 +16,8 @@
  * the flags, reserved words and new memory values a meaning. */
 bool pwf_buffer_opts_valid(const struct pwf_buffer_opts* opts);
 
-/* How long a wrong format or wrong buffers must stay in use before they are
- * reported. A link can briefly hand over either, and PipeWire replaces it
- * right away. */
+/* A link can briefly hand over a wrong format or buffers that PipeWire
+ * replaces at once, so only what lasts this long is reported. */
 #define PWF_REPORT_DELAY_NSEC (500 * SPA_NSEC_PER_MSEC)
 
 /* (Re)starts the one-shot report `timer` of `loop`. */

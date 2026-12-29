@@ -66,18 +66,17 @@ struct pwf_stream {
     uint64_t dmabuf_unretrieved_last_log_ns;
     uint64_t dmabuf_unretrieved_suppressed;
 
-    /* Video capture only. A source shared with an earlier consumer keeps the
-     * format and buffers that consumer settled, and PipeWire hands them to
-     * this stream too, without an error. format_mismatch is set while the
-     * negotiated format is not the requested one, and the data thread reads
-     * it to withhold frames the application could not read; negotiated is
-     * that format, for the report. buffers_unusable is set while the buffers
-     * in use cannot be delivered: not DMABUF on a DMABUF stream, not
-     * CPU-mappable on any other. report_timer reports either if it lasts. */
+    /* Video capture: what a shared source imposed that the stream cannot use.
+     * The data thread reads format_mismatch to withhold frames. */
     atomic_bool format_mismatch;
     struct pwf_spa_video_desc negotiated;
     bool buffers_unusable;
     struct spa_source* report_timer;
+
+    /* Loop-locked. While linking, pwf_stream_link() returns a mismatch itself;
+     * format_clear_expected marks a format cleared by the application's unlink. */
+    bool linking;
+    bool format_clear_expected;
 
     pwf_stream_data_func_t data_cb;
     pwf_stream_playback_func_t playback_cb;
@@ -154,25 +153,29 @@ void pwf_stream_dmabuf_update_params(struct pwf_stream* stream);
  * so the stream delivers no frames. A no-op for a non-DMABUF stream. */
 void pwf_stream_dmabuf_log_unavailable(struct pwf_stream* stream);
 
-/* Compares a video capture stream's negotiated Format `param` with what it
- * asked for, and sets or clears format_mismatch. A no-op on any other stream.
- * Called from param_changed on the loop thread. */
+/* Sets format_mismatch from a video capture stream's negotiated format. */
 void pwf_stream_check_format(struct pwf_stream* stream, const struct spa_pod* param);
 
-/* .add_buffer/.remove_buffer callbacks registered on the underlying
- * pw_stream; track whether a video capture stream was handed buffers it
- * cannot deliver. */
+/* .add_buffer/.remove_buffer: track buffers a video stream cannot deliver. */
 void pwf_stream_on_add_buffer(void* data, struct pw_buffer* buffer);
 void pwf_stream_on_remove_buffer(void* data, struct pw_buffer* buffer);
 
-/* Schedules the report of a mismatched format or unusable buffers on the
- * loop thread; a no-op when neither is the case. Must be called with the loop
- * locked or on its thread. */
+/* Arms the report timer when the stream is unusable. Loop must be locked. */
 void pwf_stream_schedule_report(struct pwf_stream* stream);
 
 /* Loop timer callback: reports a mismatched format or unusable buffers if
- * the stream is running, and stops it. */
+ * the stream is running and no link call is waiting, and stops it. */
 void pwf_stream_on_report(void* data, uint64_t expirations);
+
+/* What the stream's current format and buffers leave it unable to deliver:
+ * PWF_ERR_INVALID_FORMAT, PWF_ERR_SOURCE_UNAVAILABLE, or PWF_OK. */
+enum pwf_error pwf_stream_unusable_code(const struct pwf_stream* stream);
+
+void pwf_stream_log_unusable(const struct pwf_stream* stream, const char* outcome);
+
+/* Waits up to the report delay for the stream to become usable, as PipeWire can
+ * briefly hand over buffers it replaces at once. Loop must be locked. */
+int pwf_stream_await_usable(struct pwf_stream* stream);
 
 /* One stream channel joined to one device port. */
 struct pwf_stream_link {
