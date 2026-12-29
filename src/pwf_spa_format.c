@@ -167,12 +167,28 @@ const struct spa_pod* pwf_spa_build_dmabuf_buffers(struct spa_pod_builder* b, un
         SPA_PARAM_BUFFERS_dataType, SPA_POD_Int(1 << SPA_DATA_DmaBuf));
 }
 
-const struct spa_pod* pwf_spa_build_cpu_buffers(struct spa_pod_builder* b)
+uint32_t pwf_spa_video_frame_size(enum spa_video_format format, int width, int height)
+{
+    uint64_t pixels = (uint64_t)width * (uint64_t)height;
+    uint64_t bytes;
+    switch (format) {
+    case SPA_VIDEO_FORMAT_RGB:  bytes = pixels * 3; break;
+    case SPA_VIDEO_FORMAT_NV12:
+    case SPA_VIDEO_FORMAT_NV21:
+    case SPA_VIDEO_FORMAT_I420: bytes = pixels * 3 / 2; break;
+    default:                    bytes = pixels * 2; break;
+    }
+    return bytes > INT32_MAX ? INT32_MAX : (uint32_t)bytes;
+}
+
+const struct spa_pod* pwf_spa_build_cpu_buffers(struct spa_pod_builder* b, uint32_t size)
 {
     /* Excludes DmaBuf, which a source could otherwise offer alongside
      * MemPtr even though nothing here opted into DMABUF import. */
+    int def = size > 0 && size <= INT32_MAX ? (int)size : PWF_SPA_QUANTUM_LIMIT;
     return spa_pod_builder_add_object(b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+        SPA_PARAM_BUFFERS_size,     SPA_POD_CHOICE_RANGE_Int(def, 1, INT32_MAX),
         SPA_PARAM_BUFFERS_dataType, SPA_POD_Int((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd)));
 }
 

@@ -68,9 +68,22 @@ const struct spa_pod* pwf_spa_build_event_format(struct spa_pod_builder* b);
  * (never at add time — crashes PipeWire 1.0.5). */
 const struct spa_pod* pwf_spa_build_dmabuf_buffers(struct spa_pod_builder* b, unsigned int extra_buffers);
 
-/* Builds a SPA_PARAM_Buffers POD restricting dataType to CPU-mappable
- * memory (MemPtr|MemFd), excluding DmaBuf, for a non-DMABUF port/stream. */
-const struct spa_pod* pwf_spa_build_cpu_buffers(struct spa_pod_builder* b);
+/* PipeWire's default.clock.quantum-limit: the most frames one cycle carries. */
+#define PWF_SPA_QUANTUM_LIMIT 8192
+
+/* Bytes one frame occupies: the sample size of `format` times `channels`.
+ * Returns 0 for an unsupported format or a non-positive channel count. */
+size_t pwf_audio_bytes_per_frame(enum spa_audio_format format, int channels);
+
+/* Bytes one frame of `format` takes at `width` x `height`; a compressed
+ * frame (SPA_VIDEO_FORMAT_ENCODED) is given a raw YUYV frame's worth. */
+uint32_t pwf_spa_video_frame_size(enum spa_video_format format, int width, int height);
+
+/* Builds a SPA_PARAM_Buffers POD restricting dataType to CPU-mappable memory
+ * (MemPtr|MemFd), excluding DmaBuf, for a non-DMABUF port/stream. `size` is
+ * used when the peer names no size: with none at all, PipeWire allocates
+ * empty buffers, as between two filters. */
+const struct spa_pod* pwf_spa_build_cpu_buffers(struct spa_pod_builder* b, uint32_t size);
 
 /* Requests SPA_META_Header on negotiated buffers, so a source that can
  * attach a capture timestamp does so. Without this the pts in
