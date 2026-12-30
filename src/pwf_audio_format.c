@@ -42,7 +42,7 @@ int pwf_stream_set_audio_config(struct pwf_stream* handle, const struct pwf_audi
     const struct spa_pod* params[3];
     params[0] = pwf_spa_build_audio_format(&b, config, fmt);
     params[1] = pwf_spa_build_meta_header(&b);
-    params[2] = pwf_spa_build_cpu_buffers(&b);
+    params[2] = pwf_spa_build_audio_cpu_buffers(&b, fmt, config->channels);
 
     int res = pwf_stream_internal_connect(stream, params, 3, false);
     if (res < 0)

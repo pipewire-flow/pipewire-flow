@@ -68,9 +68,30 @@ const struct spa_pod* pwf_spa_build_event_format(struct spa_pod_builder* b);
  * (never at add time — crashes PipeWire 1.0.5). */
 const struct spa_pod* pwf_spa_build_dmabuf_buffers(struct spa_pod_builder* b, unsigned int extra_buffers);
 
-/* Builds a SPA_PARAM_Buffers POD restricting dataType to CPU-mappable
- * memory (MemPtr|MemFd), excluding DmaBuf, for a non-DMABUF port/stream. */
-const struct spa_pod* pwf_spa_build_cpu_buffers(struct spa_pod_builder* b);
+/* PipeWire's default.clock.quantum-limit, in frames. Kept at the default, as a
+ * device's own default matches it and a larger one would grow device links. */
+#define PWF_SPA_QUANTUM_LIMIT 8192
+
+/* PipeWire's own buffer size, in bytes, for a link where nobody names one. */
+#define PWF_SPA_DEFAULT_BUFFER_SIZE 8192
+
+/* Bytes one frame occupies: the sample size of `format` times `channels`.
+ * Returns 0 for an unsupported format or a non-positive channel count. */
+size_t pwf_audio_bytes_per_frame(enum spa_audio_format format, int channels);
+
+/* Bytes one frame of `format` takes at `width` x `height`. */
+uint32_t pwf_spa_video_frame_size(enum spa_video_format format, int width, int height);
+
+/* Builds a SPA_PARAM_Buffers POD restricting dataType to CPU-mappable memory
+ * (MemPtr|MemFd), excluding DmaBuf, and naming `size` bytes per buffer. A peer
+ * naming a fixed size decides; between two ranges the larger default wins. */
+const struct spa_pod* pwf_spa_build_cpu_buffers(struct spa_pod_builder* b, uint32_t size);
+
+/* pwf_spa_build_cpu_buffers() sized for one cycle of audio, or one video frame. */
+const struct spa_pod* pwf_spa_build_audio_cpu_buffers(struct spa_pod_builder* b, enum spa_audio_format format,
+                                                      int channels);
+const struct spa_pod* pwf_spa_build_video_cpu_buffers(struct spa_pod_builder* b, enum spa_video_format format,
+                                                      int width, int height);
 
 /* Requests SPA_META_Header on negotiated buffers, so a source that can
  * attach a capture timestamp does so. Without this the pts in

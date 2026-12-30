@@ -111,10 +111,6 @@ int pwf_stream_internal_connect(struct pwf_stream* stream, const struct spa_pod*
  * buffer, hands it to the caller's data_cb, and queues it back. */
 void pwf_stream_on_process(void* data);
 
-/* Bytes one frame occupies: the sample size of `format` times `channels`.
- * Returns 0 for an unsupported format or a non-positive channel count. */
-size_t pwf_audio_bytes_per_frame(enum spa_audio_format format, int channels);
-
 /* Playback .process callback; dequeues a buffer, sizes the cycle from
  * pw_buffer.requested, fills it via pwf_stream_playback_fill(), publishes. */
 void pwf_stream_on_process_playback(void* data);

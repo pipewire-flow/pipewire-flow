@@ -8,6 +8,7 @@
 
 #include <string.h>
 
+#include "pwf_spa_format_internal.h"
 #include "pwf_stream_internal.h"
 #include "pwf_test.h"
 

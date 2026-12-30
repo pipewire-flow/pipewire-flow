@@ -52,7 +52,7 @@ int pwf_stream_set_video_config_ex(struct pwf_stream* handle, const struct pwf_v
      * 1.0.5); restricting it here too would fight that deferred param. */
     uint32_t n_params = 2;
     if (!use_dmabuf)
-        params[n_params++] = pwf_spa_build_cpu_buffers(&b);
+        params[n_params++] = pwf_spa_build_video_cpu_buffers(&b, fmt, config->width, config->height);
 
     /* pwf_stream_internal_connect() owns stream->use_dmabuf: it must set
      * it only once the new pw_stream exists, not before. */

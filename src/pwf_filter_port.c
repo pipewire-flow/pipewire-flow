@@ -109,7 +109,7 @@ struct pwf_filter_port* pwf_filter_add_audio_port(struct pwf_filter* handle, enu
     const struct spa_pod* params[3];
     params[0] = pwf_spa_build_audio_format(&b, config, fmt);
     params[1] = pwf_spa_build_meta_header(&b);
-    params[2] = pwf_spa_build_cpu_buffers(&b);
+    params[2] = pwf_spa_build_audio_cpu_buffers(&b, fmt, config->channels);
 
     void* port_data = pwf_filter_add_port_common(filter, direction, params, 3, PW_FILTER_PORT_FLAG_MAP_BUFFERS, __func__);
     if (!port_data)
@@ -174,7 +174,7 @@ struct pwf_filter_port* pwf_filter_add_signal_port(struct pwf_filter* handle, en
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
     const struct spa_pod* params[2];
     params[0] = pwf_spa_build_signal_format(&b);
-    params[1] = pwf_spa_build_cpu_buffers(&b);
+    params[1] = pwf_spa_build_cpu_buffers(&b, sizeof(float) * PWF_SPA_QUANTUM_LIMIT);
 
     void* port_data = pwf_filter_add_port_common(filter, direction, params, 2, PW_FILTER_PORT_FLAG_MAP_BUFFERS, __func__);
     if (!port_data)
@@ -201,7 +201,7 @@ struct pwf_filter_port* pwf_filter_add_event_port(struct pwf_filter* handle, enu
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
     const struct spa_pod* params[2];
     params[0] = pwf_spa_build_event_format(&b);
-    params[1] = pwf_spa_build_cpu_buffers(&b);
+    params[1] = pwf_spa_build_cpu_buffers(&b, PWF_SPA_DEFAULT_BUFFER_SIZE);
 
     void* port_data = pwf_filter_add_port_common(filter, direction, params, 2, PW_FILTER_PORT_FLAG_MAP_BUFFERS, __func__);
     if (!port_data)
@@ -283,7 +283,7 @@ struct pwf_filter_port* pwf_filter_add_video_port_ex(struct pwf_filter* handle,
      * 1.0.5); restricting it here too would fight that deferred param. */
     uint32_t n_params = 2;
     if (!want_dmabuf)
-        params[n_params++] = pwf_spa_build_cpu_buffers(&b);
+        params[n_params++] = pwf_spa_build_video_cpu_buffers(&b, fmt, config->width, config->height);
 
     /* DMABUF buffers are not CPU-mapped, so omit MAP_BUFFERS. */
     enum pw_filter_port_flags flags = want_dmabuf ? 0 : PW_FILTER_PORT_FLAG_MAP_BUFFERS;
