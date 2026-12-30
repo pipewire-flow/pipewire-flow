@@ -8,7 +8,10 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <spa/param/buffers.h>
+
 #include "pwf/pwf_filter.h"
+#include "pwf_spa_format_internal.h"
 #include "pwf_test.h"
 
 enum { AUDIO, VIDEO, SIGNAL, EVENT, N_KINDS };
@@ -65,8 +68,37 @@ static void add_ports(struct pwf_filter* f, enum pwf_filter_port_direction dir, 
         PWF_ASSERT(ports[k] != NULL);
 }
 
+static int default_size(const struct spa_pod* param)
+{
+    const struct spa_pod_prop* prop = spa_pod_find_prop(param, NULL, SPA_PARAM_BUFFERS_size);
+    PWF_ASSERT(prop != NULL);
+    uint32_t n_values, choice;
+    const struct spa_pod* values = spa_pod_get_values(&prop->value, &n_values, &choice);
+    int32_t size = 0;
+    PWF_ASSERT(spa_pod_get_int(values, &size) == 0);
+    return size;
+}
+
+static void test_buffer_sizes(void)
+{
+    PWF_ASSERT_EQ(pwf_spa_video_frame_size(SPA_VIDEO_FORMAT_YUY2, 64, 48), 64u * 48 * 2);
+    /* Odd sizes round each chroma plane up. */
+    PWF_ASSERT_EQ(pwf_spa_video_frame_size(SPA_VIDEO_FORMAT_I420, 641, 481), 641u * 481 + 2 * 321 * 241);
+    PWF_ASSERT_EQ(pwf_spa_video_frame_size(SPA_VIDEO_FORMAT_NV12, 1, 1), 3u);
+    PWF_ASSERT_EQ(pwf_spa_video_frame_size(SPA_VIDEO_FORMAT_ENCODED, 16, 16), 64u * 1024);
+    PWF_ASSERT_EQ(pwf_spa_video_frame_size(SPA_VIDEO_FORMAT_RGBA, 10, 10), 400u);
+
+    uint8_t storage[256];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
+    PWF_ASSERT_EQ(default_size(pwf_spa_build_audio_cpu_buffers(&b, SPA_AUDIO_FORMAT_S16, 2)), 4 * 8192);
+    /* Absurd channel counts clamp rather than wrap. */
+    PWF_ASSERT_EQ(default_size(pwf_spa_build_audio_cpu_buffers(&b, SPA_AUDIO_FORMAT_F32, 131073)), INT32_MAX);
+}
+
 int main(void)
 {
+    test_buffer_sizes();
+
     char name[48];
     snprintf(name, sizeof(name), "pwf-test-f2f-producer-%d", (int)getpid());
 
@@ -80,11 +112,17 @@ int main(void)
     add_ports(consumer, PWF_FILTER_PORT_INPUT, in_ports);
     PWF_ASSERT_EQ(pwf_filter_start(consumer), PWF_OK);
 
-    usleep(200 * 1000); /* until the server has registered the producer's ports */
     for (int k = 0; k < N_KINDS; k++) {
         char target[80];
         snprintf(target, sizeof(target), "%s:pwf_port_%d", name, k);
-        PWF_ASSERT_EQ(pwf_filter_port_link(in_ports[k], target), PWF_OK);
+        /* The producer's ports reach the registry a little after it starts. */
+        int res = PWF_ERR_NOT_FOUND;
+        for (int i = 0; i < 300 && res == PWF_ERR_NOT_FOUND; i++) {
+            res = pwf_filter_port_link(in_ports[k], target);
+            if (res == PWF_ERR_NOT_FOUND)
+                usleep(10 * 1000);
+        }
+        PWF_ASSERT_EQ(res, PWF_OK);
     }
 
     for (int i = 0; i < 300; i++) {
