@@ -11,7 +11,6 @@
 
 #include "pwf/pwf_stream.h"
 #include "pwf_pw_core_internal.h"
-#include "pwf_spa_format_internal.h"
 
 enum pwf_stream_state {
     PWF_STREAM_STATE_CREATED,
